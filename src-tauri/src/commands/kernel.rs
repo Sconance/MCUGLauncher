@@ -112,8 +112,6 @@ const DEMO_UNSUPPORTED: &[&str] = &[
     "verify_key",
     "backup_saves",
     "restore_save",
-    "queue_content_version",
-    "install_loader",
     "apply_uninstall",
     "clone_instance",
     "export_instance",
