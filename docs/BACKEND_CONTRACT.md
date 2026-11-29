@@ -131,7 +131,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | --- | --- | --- | --- |
 | `search_content` | `category`, `query`, `game?`, `loader?` | `ContentSearchResult` | 桌面端默认查询 Modrinth 模组索引，每次最多 100 条，供页面分页 |
 | `list_content_versions` | `id`, `requestId?`, `game?`, `loader?` | `ResourceVersionsInfo` | 按项目 ID 查询对应来源，返回真实版本、文件名和十分钟有效的令牌 |
-| `queue_content_version` | `token`, `versionId`, `mode?`, `path?` | `SavedInfo` | `mode=local` 时下载到用户指定的现有目录，`entityIds` 包含任务 ID |
+| `queue_content_version` | `token`, `versionId`, `mode?`, `path?`, `instanceId?` | `SavedInfo` | `mode=local` 下载到指定现有目录，`mode=instance` 安装到 `instanceId` 指定的实例 `mods/`，`entityIds` 包含任务 ID |
 | `toggle_bookmark` | `id`, `name`, `description`, `kind` | `SavedInfo` | 收藏/取消收藏，推送 `state` |
 | `list_vanilla_versions` | — | `VanillaVersionInfo[]` | 桌面端从 Mojang 或 BMCLAPI 获取原版版本清单 |
 | `install_vanilla` | `minecraftVersion` | `SavedInfo` | 在当前游戏目录提交原版安装任务，以版本 ID 为实例名，`entityIds` 包含任务 ID |
@@ -148,7 +148,7 @@ NeoForge 安装复用原版安装与 Java 选择。安装器下载后校验官�
 
 Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列表只返回项目摘要。原版实例可以按游戏版本浏览。读取 `modrinth:` 项目的版本时，直接向 Modrinth 查询。启动时设置 `MCUG_MOD_INDEX=mcmod` 可切换到独立的 MC 百科目录模块。该模块只读取 Java 版目录首页，成功响应复用五分钟，失败响应复用一分钟。读取 `mcmod:` 项目的版本时，根据词条的来源链接选择平台，优先使用 Modrinth。词条提供 CurseForge 链接且配置了 `MCUG_CURSEFORGE_API_KEY` 时可通过 CurseForge 查文件。
 
-只有平台提供下载地址及 SHA-1 的 JAR 才会进入版本列表。选择版本后复用下载校验模块，校验通过才发布文件，同名冲突保留原文件。安装到实例需要目标实例 ID，当前入口支持下载到目录。浏览器演示模式继续使用独立数据。
+只有平台提供下载地址及 SHA-1 的 JAR 才会进入版本列表。实例模式要求显式传入 `instanceId`，后端校验目标实例并发布到其 `<gameDir>/mods`；`path` 仅对 `mode=local` 生效。未传入或无效 `instanceId` 返回 `VALIDATION_ERROR`，实例或版本不存在返回 `NOT_FOUND`，过期令牌返回 `PLAN_EXPIRED`，同名文件返回 `CONFLICT`，同目标的任务已排队或运行时返回 `BUSY`。任务先暂存并校验大小和 SHA-1，再发布到与启动共用的 `<gameDir>/mods`。发布时出现同名文件会让任务以 `CONFLICT` 失败。网络或文件失败通过任务状态报告 `NETWORK_ERROR` 或 `IO_ERROR`。提交结果的 `changed` 包含 `tasks` 和目标 `instanceMods`，成功任务的 `result.changed` 也包含目标 `instanceMods`。目录模式继续复用已有并通过校验的目标文件。
 
 ### 实例维护
 

@@ -9,7 +9,7 @@
 
 ## 待接通
 
-- `queue_content_version` 仅支持以 `mode=local` 下载到用户指定的现有目录。安装到实例仍返回 `UNSUPPORTED`。第三方前端需要按调用模式判断入口是否可用。
+- `queue_content_version` 仅支持以 `mode=local` 下载到用户指定的现有目录。安装到实例仍返回 `UNSUPPORTED`。第三方前端需要按调用模式判断入口是否可用。（后续已接入实例内安装并改为显式传入 `instanceId`，见 [2026-11-29 报告](2026-11-29-instance-mod-management.md) 与 [后端契约](../BACKEND_CONTRACT.md)。）
 
 ## 已验证
 
