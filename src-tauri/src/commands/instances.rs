@@ -5,6 +5,6 @@
 
 #[allow(unused_imports)]
 pub use super::implementation::{
-    apply_uninstall, apply_updates, check_updates, clone_instance, delete_mod, export_instance,
-    preview_uninstall, preview_updates, read_launch_options, save_launch_options, toggle_mod,
+    apply_uninstall, apply_updates, check_updates, clone_instance, export_instance,
+    preview_uninstall, preview_updates, read_launch_options, save_launch_options,
 };

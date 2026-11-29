@@ -240,6 +240,6 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 66);
+        assert_eq!(METHODS.len(), 67);
     }
 }

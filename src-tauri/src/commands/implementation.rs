@@ -190,33 +190,6 @@ pub fn remove_game_root(
 }
 
 #[tauri::command]
-pub fn list_instance_mods(
-    backend: State<'_, Backend>,
-    instance_id: String,
-) -> Result<ResourceSnapshot, ApiError> {
-    let data = backend.data.lock().unwrap();
-    if !data
-        .state
-        .instances
-        .iter()
-        .any(|item| item.id == instance_id)
-    {
-        return Err(ApiError {
-            code: "NOT_FOUND".into(),
-            message: "实例不存在。".into(),
-            retryable: false,
-            field_errors: HashMap::new(),
-        });
-    }
-    let items = if data.state.selected_instance_id.as_deref() == Some(&instance_id) {
-        data.state.mods.clone()
-    } else {
-        Vec::new()
-    };
-    Ok(data.resource_snapshot(data.revisions.instance_mods, items))
-}
-
-#[tauri::command]
 pub fn list_servers(backend: State<'_, Backend>) -> ResourceSnapshot {
     let data = backend.data.lock().unwrap();
     data.resource_snapshot(data.revisions.servers, data.state.servers.clone())
@@ -1104,95 +1077,6 @@ pub fn preview_updates(
 #[allow(unused_variables)]
 pub fn apply_updates(plan_id: String) -> Result<SavedInfo, ApiError> {
     Err(ApiError::unsupported("apply_updates"))
-}
-
-/// 启用或禁用模组。
-#[tauri::command]
-pub fn toggle_mod(
-    app: AppHandle,
-    backend: State<'_, Backend>,
-    instance_id: String,
-    mod_id: String,
-    enabled: bool,
-) -> Result<SavedInfo, ApiError> {
-    let state = {
-        let mut data = backend.data.lock().unwrap();
-        if data.state.selected_instance_id.as_deref() != Some(&instance_id) {
-            return Err(ApiError {
-                code: "CONFLICT".into(),
-                message: "请先切换到目标实例。".into(),
-                retryable: true,
-                field_errors: HashMap::new(),
-            });
-        }
-        let item = data
-            .state
-            .mods
-            .iter_mut()
-            .find(|item| item.id == mod_id)
-            .ok_or_else(|| ApiError {
-                code: "NOT_FOUND".into(),
-                message: "模组不存在。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            })?;
-        item.enabled = enabled;
-        data.mutating_snapshot(&[StateResource::InstanceMods])
-    };
-    drop(state);
-    Ok(SavedInfo::changed(
-        if enabled {
-            "模组已启用。"
-        } else {
-            "模组已禁用。"
-        },
-        vec![ResourceKeyInfo {
-            kind: "instanceMods".into(),
-            instance_id: Some(instance_id),
-        }],
-        vec![mod_id],
-    ))
-}
-
-/// 删除模组文件。
-#[tauri::command]
-pub fn delete_mod(
-    app: AppHandle,
-    backend: State<'_, Backend>,
-    instance_id: String,
-    mod_id: String,
-) -> Result<SavedInfo, ApiError> {
-    let state = {
-        let mut data = backend.data.lock().unwrap();
-        if data.state.selected_instance_id.as_deref() != Some(&instance_id) {
-            return Err(ApiError {
-                code: "CONFLICT".into(),
-                message: "请先切换到目标实例。".into(),
-                retryable: true,
-                field_errors: HashMap::new(),
-            });
-        }
-        let before = data.state.mods.len();
-        data.state.mods.retain(|item| item.id != mod_id);
-        if data.state.mods.len() == before {
-            return Err(ApiError {
-                code: "NOT_FOUND".into(),
-                message: "模组不存在。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            });
-        }
-        data.mutating_snapshot(&[StateResource::InstanceMods])
-    };
-    drop(state);
-    Ok(SavedInfo::changed(
-        "模组已删除。",
-        vec![ResourceKeyInfo {
-            kind: "instanceMods".into(),
-            instance_id: Some(instance_id),
-        }],
-        vec![mod_id],
-    ))
 }
 
 /// 读取实例启动设置与继承状态。

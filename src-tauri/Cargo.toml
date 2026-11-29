@@ -17,6 +17,18 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[target.'cfg(windows)'.dependencies]
+# 全局快捷键 Ctrl+Alt+C（强制退出第三方前端）。只用到 HotKey 与消息循环。
+# Win32_Storage_FileSystem 供 core::paths 的 MoveFileExW 原子重命名使用。
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
 
 [dependencies]
 base64 = "0.23"
@@ -28,6 +40,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
 tempfile = "3"
+toml = "0.8"
 flate2 = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 sha1 = "0.10"

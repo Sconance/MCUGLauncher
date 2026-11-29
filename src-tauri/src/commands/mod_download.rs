@@ -306,7 +306,11 @@ pub(super) fn error(code: &str, failure: impl std::fmt::Display) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, net::TcpListener};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::Duration,
+    };
 
     use super::*;
     use crate::core::mod_sources::ModFile;
@@ -327,6 +331,18 @@ mod tests {
         let url = format!("http://{}/mod.jar", listener.local_addr().unwrap());
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            // 必须先读完整请求头，否则 Windows 上在请求未发完时关闭连接会被客户端视为重置。
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                if stream.read_exact(&mut byte).is_err() {
+                    return;
+                }
+                request.extend(byte);
+            }
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc")
                 .unwrap();
