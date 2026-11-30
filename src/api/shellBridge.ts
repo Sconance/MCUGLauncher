@@ -1,4 +1,4 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { isDemoMode, isTauri } from "./invoke";
 
 /**
@@ -13,4 +13,27 @@ export async function revealInFileManager(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** 用系统默认浏览器打开 http/https 外部链接。 */
+export async function openExternalUrl(rawUrl: string): Promise<boolean> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return false;
+  }
+  if (!isDemoMode() && isTauri()) {
+    try {
+      await openUrl(parsed.toString());
+      return true;
+    } catch {
+      // 回退到 window.open
+    }
+  }
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+  return true;
 }

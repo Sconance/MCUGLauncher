@@ -266,7 +266,7 @@ export function AppSelect({
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
-        title={title}
+        data-tip={title}
         disabled={disabled}
         style={style}
         className={`app-select-trigger${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}

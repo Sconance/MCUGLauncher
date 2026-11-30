@@ -7,9 +7,9 @@ mod launcher_config;
 mod local_instances;
 mod model;
 mod schema_dto;
-#[cfg(windows)]
 mod shortcut;
 mod state;
+mod watchdog;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,8 +26,130 @@ pub(crate) const DEVICE_OS: &str = std::env::consts::OS;
 /// 主窗口的默认 label（创建时会在后面加序号，见 `create_main_window`）。
 const MAIN_LABEL: &str = "main";
 
+/// `Ctrl+/` 弹出的前端包选择窗口 label。
+const FRONTEND_SWITCHER_LABEL: &str = "frontend-switcher";
+
+/// 宿主内置弹窗专用自定义协议，与前端包 `dist/` 完全解耦。
+const HOST_SCHEME: &str = "mcugl-host";
+
 /// 每次建窗递增，保证「重启前端」时新旧窗口不会撞 label。
 static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// 记录当前主窗口实际使用的 WebView2 profile，辅助弹窗复用同一目录避免冲突。
+static ACTIVE_WEBVIEW_PROFILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// 构造注入到每一个主窗口（官方与任意第三方前端包）的宿主初始化脚本：
+/// 1. `Ctrl+/`（或 `Cmd+/`）打开「选择前端包」弹窗；
+/// 2. 可配置的窗口级强制切回官方前端包快捷键（默认关闭，键位可调）；
+/// 3. 首屏双帧确认与聚焦心跳上报（供看门狗实现卡死后重启自动退回官方包）。
+fn build_host_init_script(escape_enabled: bool, escape_shortcut: &str) -> String {
+    let shortcut_json = serde_json::to_string(escape_shortcut)
+        .unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
+    let enabled_js = if escape_enabled { "true" } else { "false" };
+    format!(
+        r#"(function(){{
+  window.__MCUGL_ESCAPE_SHORTCUT__ = {{ enabled: {enabled_js}, shortcut: {shortcut_json} }};
+  if (window.__MCUGL_HOST_SHORTCUTS__) return;
+  window.__MCUGL_HOST_SHORTCUTS__ = true;
+
+  function invokeHost(cmd) {{
+    var internals = window.__TAURI_INTERNALS__;
+    if (internals && typeof internals.invoke === "function") {{
+      internals.invoke(cmd).catch(function(){{}});
+    }}
+  }}
+
+  function matchesCombo(e, combo) {{
+    if (!combo || typeof combo !== "string") return false;
+    var parts = combo.split("+").map(function(s) {{ return s.trim(); }}).filter(Boolean);
+    if (!parts.length) return false;
+    var wantCtrl = false, wantAlt = false, wantShift = false, wantMeta = false;
+    var mainKey = "";
+    for (var i = 0; i < parts.length; i++) {{
+      var upper = parts[i].toUpperCase();
+      if (upper === "CTRL" || upper === "CONTROL") wantCtrl = true;
+      else if (upper === "ALT" || upper === "OPTION") wantAlt = true;
+      else if (upper === "SHIFT") wantShift = true;
+      else if (upper === "META" || upper === "CMD" || upper === "COMMAND" || upper === "SUPER") wantMeta = true;
+      else mainKey = parts[i];
+    }}
+    if (!mainKey) return false;
+    if (!!e.ctrlKey !== wantCtrl || !!e.altKey !== wantAlt || !!e.shiftKey !== wantShift || !!e.metaKey !== wantMeta) {{
+      return false;
+    }}
+    var target = mainKey.toUpperCase();
+    var evKey = (e.key || "").toUpperCase();
+    var evCode = (e.code || "").toUpperCase();
+    if (target.length === 1 && target >= "A" && target <= "Z") {{
+      return evCode === "KEY" + target || evKey === target;
+    }}
+    if (target.length === 1 && target >= "0" && target <= "9") {{
+      return evCode === "DIGIT" + target || evKey === target;
+    }}
+    if (target === "/" || target === "SLASH") {{
+      return e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide";
+    }}
+    if (target === "SPACE" || target === " ") {{
+      return e.key === " " || e.code === "Space";
+    }}
+    if (target === "ESC" || target === "ESCAPE") {{
+      return evKey === "ESCAPE" || evCode === "ESCAPE";
+    }}
+    return evKey === target || evCode === target;
+  }}
+
+  window.addEventListener("keydown", function(e) {{
+    if (e.repeat || window.__MCUGL_RECORDING_SHORTCUT__) return;
+    var isSlash = e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide";
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && isSlash) {{
+      e.preventDefault();
+      e.stopPropagation();
+      invokeHost("open_frontend_switcher");
+      return;
+    }}
+    var cfg = window.__MCUGL_ESCAPE_SHORTCUT__;
+    if (cfg && cfg.enabled && matchesCombo(e, cfg.shortcut)) {{
+      e.preventDefault();
+      e.stopPropagation();
+      invokeHost("trigger_escape_shortcut");
+    }}
+  }}, true);
+
+  function confirmBoot() {{
+    requestAnimationFrame(function() {{
+      requestAnimationFrame(function() {{
+        invokeHost("confirm_frontend_boot");
+      }});
+    }});
+  }}
+  if (document.readyState === "loading") {{
+    document.addEventListener("DOMContentLoaded", confirmBoot, {{ once: true }});
+  }} else {{
+    confirmBoot();
+  }}
+  window.setInterval(function() {{
+    if (document.visibilityState === "visible") {{
+      invokeHost("frontend_heartbeat");
+    }}
+  }}, 3000);
+}})();"#
+    )
+}
+
+/// 将开发者选项里刚修改的切回快捷键实时同步到所有已打开的主窗口。
+pub(crate) fn sync_escape_shortcut_to_windows(app: &AppHandle, enabled: bool, shortcut: &str) {
+    let shortcut_json = serde_json::to_string(shortcut)
+        .unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
+    let enabled_js = if enabled { "true" } else { "false" };
+    let script = format!(
+        "window.__MCUGL_ESCAPE_SHORTCUT__ = {{ enabled: {enabled_js}, shortcut: {shortcut_json} }};"
+    );
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(MAIN_LABEL) {
+            let _ = window.eval(&script);
+        }
+    }
+}
 
 /// 创建主窗口：窗口定义写在这里而不是 `tauri.conf.json`，
 /// 这样 WebView2 创建失败时可以重试 / 换 profile，而不是直接被 Tauri panic 掉。
@@ -41,13 +163,27 @@ fn build_main_window(
         Some(frontend) => WebviewUrl::CustomProtocol(frontend.url()?),
         None => WebviewUrl::App("index.html".into()),
     };
+    let (escape_enabled, escape_shortcut) = app
+        .try_state::<Backend>()
+        .and_then(|backend| {
+            backend.data.lock().ok().map(|data| {
+                (
+                    data.state.config.escape_shortcut_enabled,
+                    data.state.config.escape_shortcut.clone(),
+                )
+            })
+        })
+        .unwrap_or_else(|| (false, launcher_config::DEFAULT_ESCAPE_SHORTCUT.into()));
+    let init_script = build_host_init_script(escape_enabled, &escape_shortcut);
+
     let mut builder = WebviewWindowBuilder::new(app, label, url)
         .title("MCUG Launcher")
         .inner_size(1000.0, 600.0)
         .min_inner_size(1000.0, 600.0)
         .center()
         .decorations(true)
-        .resizable(true);
+        .resizable(true)
+        .initialization_script(&init_script);
     if let Some(directory) = data_directory {
         builder = builder.data_directory(directory);
     }
@@ -253,6 +389,9 @@ fn create_main_window(
             label_index += 1;
             match build_main_window(app, &label, Some(dir.clone()), frontend) {
                 Ok(window) => {
+                    if let Ok(mut slot) = ACTIVE_WEBVIEW_PROFILE.lock() {
+                        *slot = Some(dir.clone());
+                    }
                     let _ = window.show();
                     eprintln!("[mcugl] 主窗口已创建，WebView2 profile：{}", dir.display());
                     return Ok(window);
@@ -281,6 +420,98 @@ fn create_main_window(
     }
 
     Err(last_error.expect("至少尝试过一次创建窗口"))
+}
+
+/// 宿主内置弹窗的自定义协议地址。
+fn host_switcher_url() -> Result<tauri::Url, String> {
+    let origin = if cfg!(any(windows, target_os = "android")) {
+        format!("http://{HOST_SCHEME}.localhost")
+    } else {
+        format!("{HOST_SCHEME}://localhost")
+    };
+    tauri::Url::parse(&format!("{origin}/switcher.html"))
+        .map_err(|error| format!("构造选择窗口地址失败：{error}"))
+}
+
+/// 响应 `mcugl-host://` 宿主内置页面与资源，避免宿主弹窗代码混入前端包 `dist/`。
+fn respond_host_protocol(
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let (status, mime, body): (u16, &str, &[u8]) = match request.uri().path() {
+        "/" | "/switcher.html" => (
+            200,
+            "text/html; charset=utf-8",
+            include_bytes!("frontend_switcher.html"),
+        ),
+        "/official-manifest.json" => (
+            200,
+            "application/json; charset=utf-8",
+            include_bytes!("../../public/frontend.json"),
+        ),
+        "/official-logo.svg" => (
+            200,
+            "image/svg+xml",
+            include_bytes!("../../public/MCUGLogo.svg"),
+        ),
+        _ => (404, "text/plain; charset=utf-8", b"Not Found"),
+    };
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Content-Type", mime)
+        .body(body.to_vec())
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+/// 打开或聚焦「选择前端包」弹窗；若弹窗已处于聚焦状态则关闭（实现 `Ctrl+/` 切换）。
+/// 必须在非主线程调用，避免 `WebviewWindowBuilder::build()` 与事件循环互相等待。
+pub(crate) fn open_frontend_switcher_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(FRONTEND_SWITCHER_LABEL) {
+        if existing.is_focused().unwrap_or(false) {
+            let _ = existing.close();
+            return Ok(());
+        }
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let profile = ACTIVE_WEBVIEW_PROFILE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        FRONTEND_SWITCHER_LABEL,
+        WebviewUrl::CustomProtocol(host_switcher_url()?),
+    )
+    .title("选择前端包")
+    .inner_size(520.0, 440.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .always_on_top(true)
+    .center()
+    .decorations(true);
+
+    if let Some(dir) = profile {
+        builder = builder.data_directory(dir);
+    }
+
+    let window = builder
+        .build()
+        .map_err(|error| format!("创建前端包选择窗口失败：{error}"))?;
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// 关闭「选择前端包」弹窗。
+pub(crate) fn close_frontend_switcher_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(FRONTEND_SWITCHER_LABEL) {
+        let _ = window.close();
+    }
 }
 
 /// 解析「这次应该加载哪个前端」：`MCUGL_FRONTEND` > 设置里选中的已安装前端 > 官方前端。
@@ -312,6 +543,9 @@ pub(crate) fn switch_frontend(app: &AppHandle, next: Option<Frontend>) -> Result
 
     match create_main_window(app, next.as_ref()) {
         Ok(window) => {
+            if let Some(watchdog) = app.try_state::<watchdog::FrontendWatchdog>() {
+                watchdog.begin_session(next.as_ref());
+            }
             let new_label = window.label().to_string();
             for (label, old) in app.webview_windows() {
                 if label != new_label {
@@ -373,6 +607,7 @@ pub fn run() {
                 .unwrap_or_default();
             frontend::respond(frontend.as_ref(), &request)
         })
+        .register_uri_scheme_protocol(HOST_SCHEME, |_ctx, request| respond_host_protocol(&request))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -416,11 +651,32 @@ pub fn run() {
                 }
             };
             // 配置里选中的前端优先于官方前端，但低于 MCUGL_FRONTEND（开发期覆盖）。
-            let selected_frontend = backend
+            // 若上次第三方前端启动未完成或聚焦无响应（或带 --official-frontend 参数），
+            // 自动清掉配置里的第三方前端并回退官方前端包。
+            let recovery_reason = watchdog::take_recovery_reason(&config_dir);
+            let mut selected_frontend = backend
                 .data
                 .lock()
                 .ok()
                 .and_then(|data| data.state.config.frontend.clone());
+            let mut recovery_notice: Option<String> = None;
+            if let Some(reason) = recovery_reason {
+                let has_env_override = setup_provisional
+                    .lock()
+                    .map(|slot| slot.is_some())
+                    .unwrap_or(false)
+                    || std::env::var_os(frontend::FRONTEND_ENV).is_some();
+                if !has_env_override && selected_frontend.is_some() {
+                    if let Ok(mut data) = backend.data.lock() {
+                        data.state.config.frontend = None;
+                        if let Err(error) = data.state.config.save(backend.config_dir()) {
+                            eprintln!("[mcugl] 自动回退官方前端时保存配置失败：{error}");
+                        }
+                    }
+                    selected_frontend = None;
+                    recovery_notice = Some(reason.user_message());
+                }
+            }
             app.manage(backend);
 
             // 开发包（MCUGL_FRONTEND 指向 .mcuglf）已在建 Builder 前解好；其余走目录解析。
@@ -478,17 +734,21 @@ pub fn run() {
                 *slot = frontend.clone();
             }
             app.manage(frontend::FrontendState(Arc::clone(&frontend_slot)));
-            // 第三方前端没有退出入口时，Ctrl+Alt+C 是唯一的逃生门。
-            // 即使这次启动的是官方前端也要注册：用户可能随后在设置里切到第三方，
-            // 此时处理器会先检查槽位，官方界面下直接忽略。
-            #[cfg(windows)]
-            shortcut::spawn(handle.clone());
+            let watchdog = watchdog::FrontendWatchdog::new(config_dir.clone());
+            watchdog.begin_session(frontend.as_ref());
+            app.manage(watchdog);
+            watchdog::spawn_monitor(handle.clone());
             if let Err(error) = create_main_window(handle, frontend.as_ref()) {
                 report_fatal(
                     handle,
                     "MCUG Launcher 无法启动",
                     &format!("主窗口创建失败：{error}"),
                 );
+            } else if let Some(notice) = recovery_notice {
+                let warn_handle = handle.clone();
+                std::thread::spawn(move || {
+                    report_warning(&warn_handle, "已自动切回官方前端包", &notice);
+                });
             }
             Ok(())
         })
@@ -502,6 +762,13 @@ pub fn run() {
             commands::frontends::use_frontend,
             commands::frontends::reload_frontend,
             commands::frontends::remove_frontend,
+            commands::frontends::open_frontend_switcher,
+            commands::frontends::close_frontend_switcher,
+            commands::frontends::get_escape_shortcut,
+            commands::frontends::set_escape_shortcut,
+            commands::frontends::trigger_escape_shortcut,
+            commands::frontends::confirm_frontend_boot,
+            commands::frontends::frontend_heartbeat,
             // 状态
             commands::implementation::get_overview,
             commands::implementation::get_settings,
@@ -554,6 +821,7 @@ pub fn run() {
             commands::launch::stop_game,
             // 内容与版本
             commands::content::search_content,
+            commands::content::get_content_detail,
             commands::content::list_content_versions,
             commands::mod_download::queue_content_version,
             commands::implementation::toggle_bookmark,

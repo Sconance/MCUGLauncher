@@ -17,13 +17,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
-[target.'cfg(windows)'.dependencies]
-# 全局快捷键 Ctrl+Alt+C（强制退出第三方前端）。只用到 HotKey 与消息循环。
-windows-sys = { version = "0.61", features = [
-  "Win32_Foundation",
-  "Win32_UI_Input_KeyboardAndMouse",
-  "Win32_UI_WindowsAndMessaging",
-] }
 
 [dependencies]
 base64 = "0.23"

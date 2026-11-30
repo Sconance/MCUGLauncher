@@ -221,19 +221,14 @@
 /* ---------- 悬停提示 ---------- */
 
 /*
- * 用法：把 title 换成 data-tip，悬停即刻在按钮正上方显示黑底白字提示；
- * 加 data-tip-side="right" 改为显示在右侧。
+ * 全局悬停说明浮层（由 GlobalTooltip.tsx 渲染在 body 顶层）：
+ * 统一使用深色圆角胶囊样式，自动避让视口边界并支持 data-tip-side="top|bottom|left|right"。
  */
-[data-tip] {
-  position: relative;
-}
-
-[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 7px);
-  z-index: 60;
+.app-tooltip {
+  position: fixed;
+  z-index: 9999;
+  width: max-content;
+  max-width: 260px;
   padding: 4px 8px;
   border-radius: 6px;
   background: var(--tip-bg);
@@ -241,56 +236,35 @@
   font-size: 10.5px;
   font-weight: 400;
   line-height: 1.5;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+  text-align: left;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, 2px);
   transition:
     opacity 80ms linear,
     transform 80ms linear;
 }
 
-[data-tip]:hover::after,
-[data-tip]:focus-visible::after {
+.app-tooltip[data-side='top'] {
+  transform: translateY(2px);
+}
+
+.app-tooltip[data-side='bottom'] {
+  transform: translateY(-2px);
+}
+
+.app-tooltip[data-side='right'] {
+  transform: translateX(-2px);
+}
+
+.app-tooltip[data-side='left'] {
+  transform: translateX(2px);
+}
+
+.app-tooltip.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-[data-tip][data-tip-side='right']::after {
-  left: calc(100% + 7px);
-  top: 50%;
-  bottom: auto;
-  transform: translate(-2px, -50%);
-}
-
-[data-tip][data-tip-side='right']:hover::after,
-[data-tip][data-tip-side='right']:focus-visible::after {
-  transform: translate(0, -50%);
-}
-
-[data-tip][data-tip-side='left']::after {
-  right: calc(100% + 7px);
-  left: auto;
-  top: 50%;
-  bottom: auto;
-  transform: translate(2px, -50%);
-}
-
-[data-tip][data-tip-side='left']:hover::after,
-[data-tip][data-tip-side='left']:focus-visible::after {
-  transform: translate(0, -50%);
-}
-
-/* 顶部按钮用：提示向下展开，避免挡住窗口标题区域 */
-[data-tip][data-tip-side='bottom']::after {
-  top: calc(100% + 7px);
-  bottom: auto;
-  transform: translate(-50%, -2px);
-}
-
-[data-tip][data-tip-side='bottom']:hover::after,
-[data-tip][data-tip-side='bottom']:focus-visible::after {
-  transform: translate(-50%, 0);
+  transform: translate(0, 0);
 }
 
 /* ---------- 开关与设置行 ---------- */
@@ -342,6 +316,37 @@
   --tag-fg: #fff;
 }
 
+/* SJMCL 风格物理键帽快捷键标识，紧贴标题或说明右侧使用。 */
+.kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--app-ink-2);
+  background: linear-gradient(180deg, #ffffff 0%, #f1f4f8 100%);
+  border: 1px solid rgb(15 23 42 / 11%);
+  box-shadow:
+    0 2px 0 rgb(15 23 42 / 9%),
+    inset 0 1px 0 rgb(255 255 255 / 95%);
+}
+
 /*
  * 设置标题后的圆形问号标签：外观与 DEV 标签同高，但用边框和问号表示「可查看说明」。
  * 说明文本走全局 data-tip，长文本在左侧设置列向右展开并自动换行。
@@ -374,14 +379,6 @@
   background: var(--app-accent-wash);
   color: var(--app-accent-deep);
   outline: none;
-}
-
-[data-tip].setting-hint::after {
-  width: max-content;
-  max-width: 240px;
-  white-space: normal;
-  text-align: left;
-  line-height: 1.5;
 }
 
 .switch {

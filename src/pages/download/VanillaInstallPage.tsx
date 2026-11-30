@@ -108,7 +108,7 @@ export default function VanillaInstallPage({
                                             type="button"
                                             className="vd-loader-clear"
                                             aria-label={`取消选择 ${row.label}`}
-                                            title={`取消选择 ${row.label}`}
+                                            data-tip={`取消选择 ${row.label}`}
                                             onClick={() => onClearLoader(row.key)}
                                         >
                                             <SvgIcon src={closeIcon} />

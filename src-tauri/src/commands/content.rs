@@ -22,12 +22,18 @@ pub use super::vanilla::{install_loader, install_vanilla, list_loaders, list_van
 
 /// 查询当前模组索引。桌面端默认使用 Modrinth。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_content(
     backend: State<'_, Backend>,
     category: String,
     query: String,
     game: Option<String>,
     loader: Option<String>,
+    game_versions: Option<Vec<String>>,
+    loaders: Option<Vec<String>>,
+    excluded_loaders: Option<Vec<String>>,
+    categories: Option<Vec<String>>,
+    excluded_categories: Option<Vec<String>>,
 ) -> Result<ContentSearchResult, ApiError> {
     if category != "mod" {
         return Ok(search_demo_content(backend, category, query, game, loader));
@@ -43,14 +49,24 @@ pub async fn search_content(
         ("mcmod", items)
     } else {
         let client = mod_sources::client().map_err(modrinth_error)?;
-        let items = modrinth_search::search(
-            &client,
-            query.trim(),
-            game.as_deref().unwrap_or_default().trim(),
-            loader.as_deref().unwrap_or_default().trim(),
-        )
-        .await
-        .map_err(modrinth_error)?;
+        let mut merged_versions = game_versions.unwrap_or_default();
+        if let Some(single_game) = game.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            merged_versions.push(single_game.to_owned());
+        }
+        let mut merged_loaders = loaders.unwrap_or_default();
+        if let Some(single_loader) = loader.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            merged_loaders.push(single_loader.to_owned());
+        }
+        let filters = modrinth_search::SearchFilters {
+            game_versions: merged_versions,
+            loaders: merged_loaders,
+            excluded_loaders: excluded_loaders.unwrap_or_default(),
+            categories: categories.unwrap_or_default(),
+            excluded_categories: excluded_categories.unwrap_or_default(),
+        };
+        let items = modrinth_search::search(&client, query.trim(), &filters)
+            .await
+            .map_err(modrinth_error)?;
         ("modrinth", items)
     };
     Ok(ContentSearchResult {
@@ -149,6 +165,56 @@ pub async fn list_content_versions(
         .into(),
         items,
     })
+}
+
+/// 读取项目详情（Modrinth 完整 Markdown 描述、图库、兼容性与外链）。
+#[tauri::command]
+pub async fn get_content_detail(id: String) -> Result<modrinth::ProjectDetail, ApiError> {
+    let Some(project_id) = id.strip_prefix(modrinth::PROJECT_PREFIX) else {
+        return Ok(modrinth::ProjectDetail {
+            id,
+            slug: String::new(),
+            title: String::new(),
+            description: String::new(),
+            body: String::new(),
+            icon_url: None,
+            downloads: 0,
+            followers: 0,
+            categories: Vec::new(),
+            additional_categories: Vec::new(),
+            loaders: Vec::new(),
+            game_versions: Vec::new(),
+            client_side: String::new(),
+            server_side: String::new(),
+            project_type: String::new(),
+            published: String::new(),
+            updated: String::new(),
+            issues_url: None,
+            source_url: None,
+            wiki_url: None,
+            discord_url: None,
+            donation_urls: Vec::new(),
+            license: None,
+            gallery: Vec::new(),
+            project_url: String::new(),
+        });
+    };
+    if project_id.is_empty()
+        || !project_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err(ApiError::validation(
+            "无法读取模组详情。",
+            "id",
+            "Modrinth 项目 ID 无效。",
+        ));
+    }
+    let client =
+        mod_sources::client().map_err(|failure| error("NETWORK_ERROR", failure.without_url()))?;
+    modrinth::project_detail(&client, project_id)
+        .await
+        .map_err(modrinth_error)
 }
 
 fn modrinth_error(failure: reqwest::Error) -> ApiError {

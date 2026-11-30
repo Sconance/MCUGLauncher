@@ -2227,7 +2227,6 @@ dependencies = [
  "tempfile",
  "time",
  "typify",
- "windows-sys 0.61.2",
  "zip",
 ]
 

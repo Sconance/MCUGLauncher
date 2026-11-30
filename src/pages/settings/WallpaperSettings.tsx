@@ -160,7 +160,7 @@ export default function WallpaperSettings() {
                         浏览
                       </button>
                     </div>
-                    <span className="wp-label" title={preset.name}>
+                    <span className="wp-label" data-tip={preset.name}>
                       {preset.name}
                     </span>
                   </div>
@@ -182,7 +182,7 @@ export default function WallpaperSettings() {
                       <span className="wp-solid-chip" />
                     </button>
                   </div>
-                  <span className="wp-label" title="米白纯色">
+                  <span className="wp-label" data-tip="米白纯色">
                     米白纯色
                   </span>
                 </div>
@@ -227,7 +227,7 @@ export default function WallpaperSettings() {
                         <SvgIcon src={closeIcon} className="wp-remove-icon" />
                       </button>
                     </div>
-                    <span className="wp-label" title={item.name}>
+                    <span className="wp-label" data-tip={item.name}>
                       {item.name}
                     </span>
                   </div>
@@ -291,7 +291,7 @@ export default function WallpaperSettings() {
               <div className="wp-viewer-card" onClick={(event) => event.stopPropagation()}>
                 <header className="wp-viewer-head">
                   <div className="wp-viewer-title-group">
-                    <span className="wp-viewer-name" title={currentViewerItem.name}>
+                    <span className="wp-viewer-name" data-tip={currentViewerItem.name} data-tip-side="bottom">
                       {currentViewerItem.name}
                     </span>
                     <span className="badge">

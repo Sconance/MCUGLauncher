@@ -253,3 +253,99 @@ pub fn remove_frontend(
     }
     Ok(SavedInfo::changed("前端包已移除。", Vec::new(), Vec::new()))
 }
+
+/// 打开（或聚焦/关闭）「选择前端包」弹窗，供宿主快捷键 `Ctrl+/` 调用。
+#[tauri::command]
+pub fn open_frontend_switcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        if let Err(error) = crate::open_frontend_switcher_window(&app) {
+            eprintln!("[mcugl] 打开前端包选择窗口失败：{error}");
+        }
+    });
+}
+
+/// 关闭「选择前端包」弹窗。
+#[tauri::command]
+pub fn close_frontend_switcher(app: AppHandle) {
+    crate::close_frontend_switcher_window(&app);
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EscapeShortcutConfig {
+    pub enabled: bool,
+    pub shortcut: String,
+}
+
+/// 读取窗口级「强制切回官方前端包」快捷键配置（默认关闭，默认键位 `Ctrl+Alt+C`）。
+#[tauri::command]
+pub fn get_escape_shortcut(backend: State<'_, Backend>) -> Result<EscapeShortcutConfig, ApiError> {
+    let data = backend
+        .data
+        .lock()
+        .map_err(|_| api_error("INTERNAL_ERROR", "状态锁已损坏。", false))?;
+    Ok(EscapeShortcutConfig {
+        enabled: data.state.config.escape_shortcut_enabled,
+        shortcut: if data.state.config.escape_shortcut.trim().is_empty() {
+            crate::launcher_config::DEFAULT_ESCAPE_SHORTCUT.into()
+        } else {
+            data.state.config.escape_shortcut.clone()
+        },
+    })
+}
+
+/// 更新窗口级「强制切回官方前端包」快捷键开关与键位，并即时同步到当前主窗口。
+#[tauri::command]
+pub fn set_escape_shortcut(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    enabled: bool,
+    shortcut: String,
+) -> Result<EscapeShortcutConfig, ApiError> {
+    let trimmed = shortcut.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(api_error("VALIDATION_ERROR", "快捷键不能为空。", false));
+    }
+    {
+        let mut data = backend
+            .data
+            .lock()
+            .map_err(|_| api_error("INTERNAL_ERROR", "状态锁已损坏。", false))?;
+        data.state.config.escape_shortcut_enabled = enabled;
+        data.state.config.escape_shortcut = trimmed.clone();
+        data.state
+            .config
+            .save(backend.config_dir())
+            .map_err(|error| api_error("IO_ERROR", format!("保存配置失败：{error}"), true))?;
+    }
+    crate::sync_escape_shortcut_to_windows(&app, enabled, &trimmed);
+    Ok(EscapeShortcutConfig {
+        enabled,
+        shortcut: trimmed,
+    })
+}
+
+/// 窗口级快捷键触发强制切回官方前端包（仅在已开启且当前为第三方前端时生效）。
+#[tauri::command]
+pub fn trigger_escape_shortcut(app: AppHandle, backend: State<'_, Backend>) {
+    let enabled = backend
+        .data
+        .lock()
+        .map(|data| data.state.config.escape_shortcut_enabled)
+        .unwrap_or(false);
+    if enabled {
+        crate::shortcut::trigger_force_official(app);
+    }
+}
+
+/// 前端首屏渲染确认（清除重启自动回退标记）。
+#[tauri::command]
+pub fn confirm_frontend_boot(watchdog: State<'_, crate::watchdog::FrontendWatchdog>) {
+    watchdog.confirm_boot();
+}
+
+/// 前端心跳上报（用于聚焦状态卡死检测）。
+#[tauri::command]
+pub fn frontend_heartbeat(watchdog: State<'_, crate::watchdog::FrontendWatchdog>) {
+    watchdog.heartbeat();
+}

@@ -11,6 +11,12 @@ use crate::model::DataSourceSet;
 
 pub(crate) const FILE_NAME: &str = "mcuglauncher.conf.json";
 
+pub(crate) const DEFAULT_ESCAPE_SHORTCUT: &str = "Ctrl+Alt+C";
+
+fn default_escape_shortcut() -> String {
+    DEFAULT_ESCAPE_SHORTCUT.into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LauncherConfig {
@@ -30,6 +36,12 @@ pub(crate) struct LauncherConfig {
     /// 选中的第三方前端 identifier；`None` 表示使用官方前端。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontend: Option<String>,
+    /// 是否启用窗口级「强制切回官方前端包」快捷键（默认关闭）。
+    #[serde(default)]
+    pub escape_shortcut_enabled: bool,
+    /// 窗口级「强制切回官方前端包」快捷键（默认 `Ctrl+Alt+C`）。
+    #[serde(default = "default_escape_shortcut")]
+    pub escape_shortcut: String,
 }
 
 impl Default for LauncherConfig {
@@ -47,6 +59,8 @@ impl Default for LauncherConfig {
             custom_data_sources: DataSourceSet::default(),
             data_source_mode: "default".into(),
             frontend: None,
+            escape_shortcut_enabled: false,
+            escape_shortcut: default_escape_shortcut(),
         }
     }
 }

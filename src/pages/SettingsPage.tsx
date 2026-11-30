@@ -7,6 +7,7 @@ import AppearanceSettings from "./settings/AppearanceSettings";
 import CommunityManagementSettings from "./settings/CommunityManagementSettings";
 import CommunitySettings from "./settings/CommunitySettings";
 import DeveloperSettings from "./settings/DeveloperSettings";
+import DownloadSettings from "./settings/DownloadSettings";
 import ExtensionsSettings from "./settings/ExtensionsSettings";
 import LaunchSettings from "./settings/LaunchSettings";
 import MaintenanceSettings from "./settings/MaintenanceSettings";
@@ -16,6 +17,7 @@ import navAnnouncement from "../assets/icons/nav/nav-announcement.svg";
 import navAppearance from "../assets/icons/nav/nav-appearance.svg";
 import navCommunity from "../assets/icons/nav/nav-community.svg";
 import navDeveloper from "../assets/icons/nav/nav-developer.svg";
+import navDownload from "../assets/icons/nav/nav-download.svg";
 import navExtensions from "../assets/icons/nav/nav-extensions.svg";
 import navLaunch from "../assets/icons/nav/nav-launch.svg";
 import navRecovery from "../assets/icons/nav/nav-recovery.svg";
@@ -23,6 +25,7 @@ import "./SettingsPage.css";
 
 type SectionKey =
   | "launch"
+  | "download"
   | "extensions"
   | "community"
   | "communityManage"
@@ -35,6 +38,7 @@ const NAV_GROUPS: NavItem[][] = [
   [
     { key: "appearance", label: "外观", icon: navAppearance },
     { key: "launch", label: "启动", icon: navLaunch },
+    { key: "download", label: "下载", icon: navDownload },
     { key: "extensions", label: "扩展", icon: navExtensions },
   ],
   [
@@ -81,6 +85,7 @@ export default function SettingsPage() {
         {(shown) => (
           <>
             <LaunchSettings active={shown === "launch"} />
+            <DownloadSettings active={shown === "download"} />
             <ExtensionsSettings active={shown === "extensions"} />
             <CommunitySettings active={shown === "community"} />
             <CommunityManagementSettings active={shown === "communityManage"} />

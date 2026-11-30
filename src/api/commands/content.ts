@@ -8,9 +8,86 @@ import type {
   VanillaVersionInfo,
 } from "../../types/launcher";
 
-/** 按分类与关键词搜索资源项目；`game` / `loader` 用于按实例的版本与加载器过滤，留空表示不筛。 */
-export const searchContent = (category: string, query: string, game = "", loader = "") =>
-  call<ContentSearchResult>("search_content", { category, query, game, loader });
+export interface ContentDonationLink {
+  id: string;
+  platform: string;
+  url: string;
+}
+
+export interface ContentLicenseInfo {
+  id: string;
+  name: string;
+  url?: string | null;
+}
+
+export interface ContentGalleryItem {
+  url: string;
+  rawUrl?: string | null;
+  title?: string | null;
+  description?: string | null;
+  featured: boolean;
+  created: string;
+}
+
+export interface ContentDetailInfo {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  iconUrl?: string | null;
+  downloads: number;
+  followers: number;
+  categories: string[];
+  additionalCategories: string[];
+  loaders: string[];
+  gameVersions: string[];
+  clientSide: string;
+  serverSide: string;
+  projectType: string;
+  published: string;
+  updated: string;
+  issuesUrl?: string | null;
+  sourceUrl?: string | null;
+  wikiUrl?: string | null;
+  discordUrl?: string | null;
+  donationUrls: ContentDonationLink[];
+  license?: ContentLicenseInfo | null;
+  gallery: ContentGalleryItem[];
+  projectUrl: string;
+}
+
+export interface SearchContentFilters {
+  gameVersions?: string[];
+  loaders?: string[];
+  excludedLoaders?: string[];
+  categories?: string[];
+  excludedCategories?: string[];
+}
+
+/** 按分类与关键词搜索资源项目；`game` / `loader` 用于按实例的版本与加载器过滤，`filters` 用于服务端多条件筛选。 */
+export const searchContent = (
+  category: string,
+  query: string,
+  game = "",
+  loader = "",
+  filters?: SearchContentFilters,
+) =>
+  call<ContentSearchResult>("search_content", {
+    category,
+    query,
+    game,
+    loader,
+    gameVersions: filters?.gameVersions,
+    loaders: filters?.loaders,
+    excludedLoaders: filters?.excludedLoaders,
+    categories: filters?.categories,
+    excludedCategories: filters?.excludedCategories,
+  });
+
+/** 读取项目详情（Modrinth 完整 Markdown 描述、图库、兼容性与外链）。 */
+export const getContentDetail = (id: string) =>
+  call<ContentDetailInfo>("get_content_detail", { id });
 
 /** 读取项目的兼容版本与安装令牌；`game` / `loader` 留空表示返回全部版本。 */
 export const listContentVersions = (
@@ -24,9 +101,21 @@ export const listContentVersions = (
     loader: options?.loader ?? "",
   });
 
-/** 将资源版本加入下载队列；`mode` 为 instance（安装到实例）或 local（下载到目录）。 */
-export const queueContentVersion = (token: string, versionId: string, mode = "instance", path = "") =>
-  call<SavedInfo>("queue_content_version", { token, versionId, mode, path });
+/** 将资源版本加入下载队列；`mode` 为 instance（安装到实例，需传 `instanceId`）或 local（下载到目录）。 */
+export const queueContentVersion = (
+  token: string,
+  versionId: string,
+  mode = "instance",
+  path = "",
+  instanceId = "",
+) =>
+  call<SavedInfo>("queue_content_version", {
+    token,
+    versionId,
+    mode,
+    path,
+    instanceId: instanceId || undefined,
+  });
 
 /** 收藏或取消收藏资源项目。 */
 export const toggleBookmark = (id: string, name: string, description: string, kind: string) =>

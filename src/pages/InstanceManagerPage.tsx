@@ -166,7 +166,8 @@ export default function InstanceManagerPage({ initialInstanceId }: InstanceManag
                     <button
                       type="button"
                       className="im-tab-main"
-                      title={item.displayName}
+                      data-tip={item.displayName}
+                      data-tip-side="right"
                       onClick={() => setActive(id)}
                     >
                       <span className="section-label">{item.displayName}</span>

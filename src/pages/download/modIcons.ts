@@ -238,6 +238,46 @@ export function isModLoaderTag(tag: string): boolean {
     return getLoaderIcon(tag) !== undefined;
 }
 
+/** 模组筛选栏完整的预设加载器列表（服务端筛选，不依赖当前搜索结果，确保 BTA(Babric) 等小众加载器始终可选）。 */
+export const MOD_LOADER_OPTIONS: readonly string[] = [
+    'fabric',
+    'forge',
+    'neoforge',
+    'quilt',
+    'bta-babric',
+    'babric',
+    'legacy-fabric',
+    'ornithe',
+    'liteloader',
+    'modloader',
+    'nilloader',
+    'rift',
+    'java-agent',
+];
+
+/** 模组筛选栏完整的预设类别列表（Modrinth 官方 19 个模组类别）。 */
+export const MOD_CATEGORY_OPTIONS: readonly string[] = [
+    'optimization',
+    'technology',
+    'magic',
+    'adventure',
+    'worldgen',
+    'decoration',
+    'equipment',
+    'food',
+    'game-mechanics',
+    'library',
+    'management',
+    'minigame',
+    'mobs',
+    'social',
+    'storage',
+    'transportation',
+    'utility',
+    'economy',
+    'cursed',
+];
+
 /** 格式化标签显示文案：加载器保留英文规范名称，其余类别标签显示中文。 */
 export function formatTagLabel(tag: string): string {
     const trimmed = tag.trim();

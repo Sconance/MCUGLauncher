@@ -50,3 +50,16 @@ export const reloadFrontend = () => callHost<SavedInfo>("reload_frontend");
 /** 卸载前端包；`version` 为 null 时卸载该 identifier 的全部版本。 */
 export const removeFrontend = (identifier: string, version: string | null, expectedRevision: number) =>
   callHost<SavedInfo>("remove_frontend", { identifier, version, expectedRevision });
+
+export interface EscapeShortcutConfig {
+  enabled: boolean;
+  shortcut: string;
+}
+
+/** 读取窗口级「强制切回官方前端包」快捷键配置（默认关闭，键位 `Ctrl+Alt+C`）。 */
+export const getEscapeShortcut = () =>
+  callHost<EscapeShortcutConfig>("get_escape_shortcut");
+
+/** 更新窗口级「强制切回官方前端包」快捷键开关与键位，并即时同步到当前主窗口。 */
+export const setEscapeShortcut = (enabled: boolean, shortcut: string) =>
+  callHost<EscapeShortcutConfig>("set_escape_shortcut", { enabled, shortcut });

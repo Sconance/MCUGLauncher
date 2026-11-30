@@ -1,3 +1,4 @@
+import type { ContentDetailInfo, SearchContentFilters } from '../../api/commands/content';
 import type { ContentItem, ResourceVersionsInfo, VanillaVersionInfo } from '../../types/launcher';
 
 export interface CachedSearchEntry {
@@ -7,22 +8,40 @@ export interface CachedSearchEntry {
 
 const MAX_SEARCH_ENTRIES = 60;
 const MAX_VERSION_ENTRIES = 60;
+const MAX_DETAIL_ENTRIES = 60;
 
 const searchCache = new Map<string, CachedSearchEntry>();
 const versionsCache = new Map<string, ResourceVersionsInfo>();
+const detailCache = new Map<string, ContentDetailInfo>();
 const queryByCategory = new Map<string, string>();
 let vanillaCache: VanillaVersionInfo[] | null = null;
 let rememberedPickInstanceId = '';
 let rememberedPackGame = '';
 let rememberedPackLoader = '';
 
+function normalizeList(list?: string[]): string {
+    if (!list || list.length === 0) return '';
+    return [...new Set(list.map((v) => v.trim().toLowerCase()).filter(Boolean))].sort().join(',');
+}
+
 export function makeSearchCacheKey(
     category: string,
     query: string,
     game: string,
     loader: string,
+    filters?: SearchContentFilters,
 ): string {
-    return `${category}\0${query.trim().toLowerCase()}\0${game.trim().toLowerCase()}\0${loader.trim().toLowerCase()}`;
+    return [
+        category,
+        query.trim().toLowerCase(),
+        game.trim().toLowerCase(),
+        loader.trim().toLowerCase(),
+        normalizeList(filters?.gameVersions),
+        normalizeList(filters?.loaders),
+        normalizeList(filters?.excludedLoaders),
+        normalizeList(filters?.categories),
+        normalizeList(filters?.excludedCategories),
+    ].join('\0');
 }
 
 export function getCachedSearch(key: string): CachedSearchEntry | undefined {
@@ -61,6 +80,23 @@ export function setCachedVersions(key: string, value: ResourceVersionsInfo): voi
     if (versionsCache.size > MAX_VERSION_ENTRIES) {
         const oldest = versionsCache.keys().next().value;
         if (oldest !== undefined) versionsCache.delete(oldest);
+    }
+}
+
+export function getCachedDetail(id: string): ContentDetailInfo | undefined {
+    const hit = detailCache.get(id);
+    if (!hit) return undefined;
+    detailCache.delete(id);
+    detailCache.set(id, hit);
+    return hit;
+}
+
+export function setCachedDetail(id: string, value: ContentDetailInfo): void {
+    detailCache.delete(id);
+    detailCache.set(id, value);
+    if (detailCache.size > MAX_DETAIL_ENTRIES) {
+        const oldest = detailCache.keys().next().value;
+        if (oldest !== undefined) detailCache.delete(oldest);
     }
 }
 

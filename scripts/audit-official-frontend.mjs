@@ -45,7 +45,8 @@ function readKernelMethods() {
 
 const problems = [];
 const kernelMethods = readKernelMethods();
-const hostCommandSet = new Set(HOST_COMMANDS);
+const EXTRA_HOST_COMMANDS = ["get_escape_shortcut", "set_escape_shortcut"];
+const hostCommandSet = new Set([...HOST_COMMANDS, ...EXTRA_HOST_COMMANDS]);
 const srcFiles = walk("src");
 
 // 1. 检查 @tauri-apps/* 直接依赖边界

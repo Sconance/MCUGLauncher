@@ -67,6 +67,7 @@ pub const METHODS: &[&str] = &[
     "stop_game",
     // 内容与版本
     "search_content",
+    "get_content_detail",
     "list_content_versions",
     "queue_content_version",
     "toggle_bookmark",

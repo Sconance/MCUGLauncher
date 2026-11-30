@@ -9,15 +9,24 @@ interface ContentCardProps {
     bookmarked: boolean;
     /** 列表中的序号，用于自上而下波状显现的错峰延迟 */
     waveIndex?: number;
+    /** 模组下载页提供的「添加到实例」动作（仅模组分区传入） */
+    onAddToInstance?: () => void;
+    /** 当前卡片「添加到实例」的即时状态 */
+    addState?: 'idle' | 'loading' | 'done';
+    /** 按钮提示文案（如已选实例名） */
+    addTooltip?: string;
     onOpen: () => void;
     onToggleBookmark: () => void;
 }
 
-/** 列表 / 网格里的一张资源卡：整卡可点进详情，收藏按钮单独拦事件。 */
+/** 列表 / 网格里的一张资源卡：整卡可点进详情，右侧操作按钮单独拦事件。 */
 export default function ContentCard({
     item,
     bookmarked,
     waveIndex = 0,
+    onAddToInstance,
+    addState = 'idle',
+    addTooltip,
     onOpen,
     onToggleBookmark,
 }: ContentCardProps) {
@@ -76,30 +85,53 @@ export default function ContentCard({
             </div>
 
             <div className="dl-stats">
-                <span className="dl-stat" title="下载量">
+                <span className="dl-stat" data-tip="下载量">
                     <SvgIcon src={downloadIcon} />
                     {item.downloads.length > 0 ? item.downloads : '—'}
                 </span>
-                <button
-                    type="button"
-                    className={`dl-fav${bookmarked ? ' on' : ''}`}
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onToggleBookmark();
-                    }}
-                >
-                    {bookmarked ? '已收藏' : '收藏'}
-                </button>
-                <button
-                    type="button"
-                    className="dl-more"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onOpen();
-                    }}
-                >
-                    详情
-                </button>
+                {onAddToInstance ? (
+                    <button
+                        type="button"
+                        className={`dl-add-inst${addState === 'done' ? ' is-done' : ''}`}
+                        disabled={addState === 'loading'}
+                        data-tip={addTooltip}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onAddToInstance();
+                        }}
+                    >
+                        {addState === 'idle' ? <SvgIcon src={downloadIcon} /> : null}
+                        <span>
+                            {addState === 'loading'
+                                ? '安装中…'
+                                : addState === 'done'
+                                  ? '已添加'
+                                  : '添加到实例'}
+                        </span>
+                    </button>
+                ) : null}
+                <div className="dl-card-subactions">
+                    <button
+                        type="button"
+                        className={`dl-fav${bookmarked ? ' on' : ''}`}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleBookmark();
+                        }}
+                    >
+                        {bookmarked ? '已收藏' : '收藏'}
+                    </button>
+                    <button
+                        type="button"
+                        className="dl-more"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onOpen();
+                        }}
+                    >
+                        详情
+                    </button>
+                </div>
             </div>
         </article>
     );

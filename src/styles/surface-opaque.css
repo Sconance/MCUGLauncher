@@ -77,7 +77,11 @@
 
 :root[data-bg-style="opaque"] .card,
 :root[data-bg-style="opaque"] .dl-card,
-:root[data-bg-style="opaque"] .dl-detail,
+:root[data-bg-style="opaque"] .dl-detail:not(.dl-mr),
+:root[data-bg-style="opaque"] .dl-mr-header,
+:root[data-bg-style="opaque"] .dl-mr-tabs,
+:root[data-bg-style="opaque"] .dl-mr-card,
+:root[data-bg-style="opaque"] .dl-mr-side-card,
 :root[data-bg-style="opaque"] .im-all-item,
 :root[data-bg-style="opaque"] .server-card,
 :root[data-bg-style="opaque"] .vn-drawer {
@@ -86,6 +90,39 @@
   backdrop-filter: none;
   border: 1px solid var(--opaque-border);
   box-shadow: var(--opaque-shadow-sm);
+}
+
+:root[data-bg-style="opaque"] .dl-mr-pill {
+  background: var(--opaque-subtle);
+  border-color: var(--opaque-border);
+}
+
+:root[data-bg-style="opaque"] .dl-mr-ico-btn {
+  background: var(--opaque-surface);
+  border-color: var(--opaque-border-strong);
+  box-shadow: var(--opaque-shadow-xs);
+}
+
+:root[data-bg-style="opaque"] .dl-qd-dialog {
+  background: var(--opaque-surface);
+  backdrop-filter: none;
+  border-color: var(--opaque-border);
+  box-shadow: var(--opaque-shadow-dialog);
+}
+
+:root[data-bg-style="opaque"] .dl-qd-trigger,
+:root[data-bg-style="opaque"] .dl-qd-pop {
+  background: var(--opaque-surface);
+  backdrop-filter: none;
+  border-color: var(--opaque-border-strong);
+}
+
+:root[data-bg-style="opaque"] .dl-qd-row {
+  background: var(--opaque-subtle);
+}
+
+:root[data-bg-style="opaque"] .dl-qd-row:hover {
+  background: #eae6df;
 }
 
 :root[data-bg-style="opaque"] .dl-card:hover,
@@ -416,12 +453,28 @@
   box-shadow: var(--opaque-shadow-float);
 }
 
-:root[data-bg-style="opaque"] .wp-viewer-card {
+:root[data-bg-style="opaque"] .wp-viewer-card,
+:root[data-bg-style="opaque"] .dl-ai-dialog {
   background-color: var(--opaque-surface);
   background-image: none;
   backdrop-filter: none;
   border: 1px solid var(--opaque-border);
   box-shadow: var(--opaque-shadow-dialog);
+}
+
+:root[data-bg-style="opaque"] .dl-ai-row {
+  background: var(--opaque-canvas);
+  border-color: var(--opaque-border);
+}
+
+:root[data-bg-style="opaque"] .dl-ai-row:hover {
+  background: var(--opaque-surface);
+  border-color: var(--opaque-border-strong);
+}
+
+:root[data-bg-style="opaque"] .dl-ai-foot {
+  background: var(--opaque-subtle);
+  border-top-color: var(--opaque-border);
 }
 
 /*

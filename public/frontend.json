@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "kernelApi": "^1.0.0",
   "entry": "index.html",
-  "author": "MCUG Launcher",
+  "author": "MCUGL DevTeam",
   "description": "MCUG Launcher 默认官方前端包（内置）",
   "icon": "MCUGLogo.svg"
 }

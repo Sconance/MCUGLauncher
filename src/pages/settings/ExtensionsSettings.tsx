@@ -206,7 +206,17 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
 
   return (
     <div className="settings-cards">
-      <SettingsCard title="前端包（第三方 UI）">
+      <SettingsCard
+        title={
+          <>
+            <span>前端包</span>
+            <span className="kbd-group">
+              <kbd className="kbd">Ctrl</kbd>
+              <kbd className="kbd">/</kbd>
+            </span>
+          </>
+        }
+      >
         <SettingRow
           title="第三方前端包管理"
           control={
@@ -219,16 +229,6 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
               >
                 导入前端包…
               </button>
-              {activeFrontend ? (
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={busy}
-                  onClick={() => void switchFrontend(null)}
-                >
-                  切回官方前端包
-                </button>
-              ) : null}
               <button
                 type="button"
                 className="btn ghost"
@@ -243,7 +243,7 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
           <span className="setting-subtitle">
             {frontendStatus ||
               (activeFrontend
-                ? `当前使用：${activeFrontend}（按 Ctrl+Alt+C 可强制切回官方前端包）`
+                ? `当前使用：${activeFrontend}（Ctrl+Alt+C 强制切回官方前端包）`
                 : "当前使用：官方前端包；导入 .mcuglf 包可替换界面（Ctrl+Alt+C 强制切回）")}
           </span>
         </SettingRow>
@@ -284,7 +284,8 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
               type="button"
               className="btn ghost"
               disabled
-              title="官方内置前端包不可卸载"
+              data-tip="官方内置前端包不可卸载"
+              data-tip-side="left"
             >
               卸载
             </button>

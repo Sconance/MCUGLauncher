@@ -62,29 +62,73 @@ pub fn queue_content_version(
     version_id: String,
     mode: Option<String>,
     path: Option<String>,
+    instance_id: Option<String>,
 ) -> Result<SavedInfo, ApiError> {
     if !token.starts_with("mod-versions-") {
         return Err(ApiError::unsupported("queue_content_version"));
     }
-    if mode.as_deref() != Some("local") {
+    let is_instance_mode = mode.as_deref() == Some("instance");
+    let (folder, target_instance_id, target_label) = if is_instance_mode {
+        let raw_id = instance_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                ApiError::validation("无法安装模组。", "instanceId", "请选择目标实例。")
+            })?;
+        let data = backend.data.lock().unwrap();
+        let known = data
+            .state
+            .instances
+            .iter()
+            .find(|item| item.id == raw_id && !item.is_placeholder);
+        let instance_dir = if let Some(item) = known {
+            let p = item.id.strip_prefix("local:").ok_or_else(|| {
+                error("NOT_FOUND", "无法定位该实例的本地路径。")
+            })?;
+            (PathBuf::from(p), item.display_name.clone())
+        } else if let Some(raw_path) = raw_id.strip_prefix("local:") {
+            let dir = PathBuf::from(raw_path);
+            if !dir.is_absolute() || !dir.is_dir() {
+                return Err(error("NOT_FOUND", "目标实例目录不存在。"));
+            }
+            let name = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("实例")
+                .to_string();
+            (dir, name)
+        } else {
+            return Err(error("NOT_FOUND", "未找到目标实例。"));
+        };
+        let mods_dir = instance_dir.0.join("mods");
+        fs::create_dir_all(&mods_dir).map_err(io_error)?;
+        let canonical = mods_dir.canonicalize().map_err(io_error)?;
+        if !canonical.is_dir() {
+            return Err(error("IO_ERROR", "实例 mods 路径不是有效目录。"));
+        }
+        (canonical, Some(raw_id.to_string()), Some(instance_dir.1))
+    } else if mode.as_deref() == Some("local") {
+        let folder = path
+            .as_deref()
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| ApiError::validation("无法下载模组。", "path", "请选择下载目录。"))?;
+        let folder = folder.canonicalize().map_err(io_error)?;
+        if !folder.is_dir() {
+            return Err(ApiError::validation(
+                "无法下载模组。",
+                "path",
+                "目标不是目录。",
+            ));
+        }
+        (folder, None, None)
+    } else {
         return Err(error(
             "UNSUPPORTED",
-            "请使用「下载到目录」。安装到实例需要提供目标实例 ID。",
+            "不支持的下载模式，请选择安装到实例或下载到目录。",
         ));
-    }
-    let folder = path
-        .as_deref()
-        .map(Path::new)
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| ApiError::validation("无法下载模组。", "path", "请选择下载目录。"))?;
-    let folder = folder.canonicalize().map_err(io_error)?;
-    if !folder.is_dir() {
-        return Err(ApiError::validation(
-            "无法下载模组。",
-            "path",
-            "目标不是目录。",
-        ));
-    }
+    };
 
     let mut store = backend.mod_downloads.lock().unwrap();
     let version = store.version(&token, &version_id)?;
@@ -94,13 +138,18 @@ pub fn queue_content_version(
     }
     let id = generated_id("download-mod");
     let now = timestamp();
+    let task_name = match &target_label {
+        Some(label) => format!("安装 {} → {}", version.name, label),
+        None => format!("下载 {}", version.name),
+    };
     let mut data = backend.data.lock().unwrap();
     data.tasks.insert(
         0,
         TaskInfo {
             id: id.clone(),
-            name: format!("下载 {}", version.name),
+            name: task_name,
             kind: "downloadMod".into(),
+            instance_id: target_instance_id,
             status: "queued".into(),
             phase: "waiting".into(),
             created_at: now.clone(),
@@ -120,8 +169,12 @@ pub fn queue_content_version(
         return Err(error("INTERNAL_ERROR", failure));
     }
     data.touch(StateResource::Tasks);
+    let message = match target_label {
+        Some(label) => format!("已提交安装到实例「{label}」。"),
+        None => "模组下载已提交。".into(),
+    };
     Ok(SavedInfo::changed(
-        "模组下载已提交。",
+        message,
         vec![ResourceKeyInfo {
             kind: "tasks".into(),
             instance_id: None,

@@ -71,18 +71,6 @@
   height: 16px;
 }
 
-/* 靠右的按钮，提示也向右对齐，避免文字溢出窗口。 */
-.top-status-button[data-tip][data-tip-side="bottom"]::after {
-  right: 0;
-  left: auto;
-  transform: translateY(-2px);
-}
-
-.top-status-button[data-tip][data-tip-side="bottom"]:hover::after,
-.top-status-button[data-tip][data-tip-side="bottom"]:focus-visible::after {
-  transform: translateY(0);
-}
-
 .top-status-popover {
   position: absolute;
   top: calc(100% + 8px);

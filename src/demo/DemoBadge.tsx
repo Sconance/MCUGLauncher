@@ -6,7 +6,8 @@ export default function DemoBadge() {
   return (
     <div
       role="status"
-      title="演示模式：数据来自 src/demo，不会读写真实游戏目录"
+      data-tip="演示模式：数据来自 src/demo，不会读写真实游戏目录"
+      data-tip-side="bottom"
       style={{
         position: "fixed",
         left: 18,

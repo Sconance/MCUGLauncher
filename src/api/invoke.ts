@@ -11,10 +11,21 @@ import type { ApiError } from "../types/generated";
 
 export { KernelError };
 
-/** 宿主特权命令集合（不在对第三方公开的业务内核方法表内）。 */
-export type HostCommand = (typeof HOST_COMMANDS)[number];
+/** 本宿主额外提供的管理命令（暂未并入 `@mcugl/frontpack-sdk` 的 HOST_COMMANDS）。 */
+const EXTRA_HOST_COMMANDS = [
+  "get_escape_shortcut",
+  "set_escape_shortcut",
+] as const;
 
-const HOST_COMMAND_SET = new Set<string>(HOST_COMMANDS);
+/** 宿主特权命令集合（不在对第三方公开的业务内核方法表内）。 */
+export type HostCommand =
+  | (typeof HOST_COMMANDS)[number]
+  | (typeof EXTRA_HOST_COMMANDS)[number];
+
+const HOST_COMMAND_SET = new Set<string>([
+  ...HOST_COMMANDS,
+  ...EXTRA_HOST_COMMANDS,
+]);
 
 /** 后端命令失败。继承自 `KernelError`，保留 `command` / `detail` 兼容属性。 */
 export class BackendError extends KernelError {

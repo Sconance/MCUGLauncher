@@ -19,6 +19,8 @@
 }
 
 .settings-section-title {
+  display: flex;
+  align-items: center;
   margin: 0;
   padding: 0 4px;
 }
@@ -310,4 +312,28 @@
 
 .community-row:last-of-type {
   border-bottom: 0;
+}
+
+/* 开发者选项：快捷键键位按钮与开关横向排布 */
+.shortcut-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shortcut-bind-btn {
+  min-width: 112px;
+  height: 30px;
+  padding: 0 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.shortcut-bind-btn.recording {
+  border-color: var(--app-accent);
+  color: var(--app-accent-deep);
+  background: rgb(var(--app-accent-rgb) / 10%);
 }

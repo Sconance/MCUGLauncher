@@ -398,6 +398,46 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       };
       return result as T;
     }
+    case "get_content_detail": {
+      const id = text(args, "id");
+      return {
+        id,
+        slug: id.replace(/^demo-/, ""),
+        title: id === "demo-iris" ? "Iris Shaders" : "Sodium",
+        description: "高性能现代渲染引擎，显著提升帧率并减少微卡顿。",
+        body: [
+          "### 简介",
+          "",
+          "这是一个**演示模式**下的 Modrinth 风格项目描述示例，支持渲染常见 Markdown 语法：",
+          "",
+          "- 显著提升 Minecraft 渲染帧率并减少卡顿",
+          "- 完美兼容 `Fabric` 与 `NeoForge` 加载器",
+          "- 点击右侧外链或正文链接可使用系统浏览器打开",
+          "",
+          "> 提示：在桌面端运行 MCUG Launcher 时，这里会自动拉取 Modrinth 官方完整的 README 描述与图库。",
+        ].join("\n"),
+        iconUrl: null,
+        downloads: 260000000,
+        followers: 43000,
+        categories: ["optimization"],
+        additionalCategories: ["utility"],
+        loaders: ["fabric", "neoforge", "quilt"],
+        gameVersions: ["1.21.4", "1.21.3", "1.21.1", "1.20.4", "1.20.1", "1.19.4"],
+        clientSide: "required",
+        serverSide: "unsupported",
+        projectType: "mod",
+        published: "2020-12-01T00:00:00Z",
+        updated: "2026-10-18T12:00:00Z",
+        issuesUrl: "https://github.com/CaffeineMC/sodium/issues",
+        sourceUrl: "https://github.com/CaffeineMC/sodium",
+        wikiUrl: "https://github.com/CaffeineMC/sodium/wiki",
+        discordUrl: "https://caffeinemc.net/discord",
+        donationUrls: [{ id: "kofi", platform: "Ko-fi", url: "https://ko-fi.com" }],
+        license: { id: "LGPL-3.0-only", name: "GNU Lesser General Public License v3.0 only", url: null },
+        gallery: [],
+        projectUrl: "https://modrinth.com/mod/sodium",
+      } as T;
+    }
     case "list_content_versions": {
       const result: ResourceVersionsInfo = {
         requestId: text(args, "requestId") || nextId("versions"),

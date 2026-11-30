@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+    getContentDetail,
     installLoader,
     installVanilla,
     listContentVersions,
@@ -9,6 +10,8 @@ import {
     queueContentVersion,
     searchContent,
     toggleBookmark,
+    type ContentDetailInfo,
+    type SearchContentFilters,
 } from '../api/commands/content';
 import { isDemoMode } from '../api/invoke';
 import { AppSelect } from '../components/AppInput';
@@ -19,6 +22,7 @@ import VanillaInstallPage from './download/VanillaInstallPage';
 import VanillaVersionList from './download/VanillaVersionList';
 import PackFilterPickers from './download/PackFilterPickers';
 import ContentCard from './download/ContentCard';
+import AddToInstanceDialog from './download/AddToInstanceDialog';
 import FilterPanel from './download/FilterPanel';
 import SearchRow from './download/SearchRow';
 import ActiveFilters from './download/ActiveFilters';
@@ -26,6 +30,7 @@ import InstancePicker from './download/InstancePicker';
 import DownloadPrompts from './download/DownloadPrompts';
 import Pager from './download/Pager';
 import {
+    getCachedDetail,
     getCachedSearch,
     getCachedVanilla,
     getCachedVersions,
@@ -33,6 +38,7 @@ import {
     getRememberedDownloadFilters,
     makeSearchCacheKey,
     makeVersionsCacheKey,
+    setCachedDetail,
     setCachedSearch,
     setCachedVanilla,
     setCachedVersions,
@@ -41,7 +47,7 @@ import {
     setRememberedPickInstanceId,
 } from './download/searchCache';
 import { formatDefaultInstanceName, LOADER_DEFS, SUPPORTED_LOADERS, versionAtLeast } from './download/loaders';
-import { isHiddenInModFilter, isModLoaderTag } from './download/modIcons';
+import { isHiddenInModFilter, isModLoaderTag, MOD_CATEGORY_OPTIONS, MOD_LOADER_OPTIONS } from './download/modIcons';
 import datapackIcon from '../assets/icons/download/datapack.svg';
 import cubeIcon from '../assets/icons/ui/cube.svg';
 import gridIcon from '../assets/icons/ui/grid.svg';
@@ -54,10 +60,12 @@ import shaderIcon from '../assets/icons/download/shader.svg';
 import vanillaIcon from '../assets/icons/download/vanilla.svg';
 import { useLauncher } from '../state/launcher';
 import { useNavigation } from '../shell/navigation';
+import { getPreferReleaseDownload, pickPreferredVersion } from '../shell/downloadPrefs';
 import { useI18n } from '../i18n';
 import type {
     ContentItem,
     InstanceInfo,
+    ResourceVersionInfo,
     ResourceVersionsInfo,
     VanillaVersionInfo,
 } from '../types/launcher';
@@ -175,12 +183,16 @@ export default function DownloadPage() {
     const [results, setResults] = useState<ContentItem[]>([]);
     const [searching, setSearching] = useState(false);
     const [selected, setSelected] = useState<ContentItem | null>(null);
+    const [detail, setDetail] = useState<ContentDetailInfo | null>(null);
+    const [detailLoading, setDetailLoading] = useState(false);
+    const [detailError, setDetailError] = useState('');
     const [versions, setVersions] = useState<ResourceVersionsInfo | null>(null);
     const [versionsLoading, setVersionsLoading] = useState(false);
     const [versionsExiting, setVersionsExiting] = useState(false);
     const [versionsHint, setVersionsHint] = useState('尚未读取兼容版本。');
     const [versionId, setVersionId] = useState('');
     const [targetMode, setTargetMode] = useState('instance');
+    const detailReqSeq = useRef(0);
     const versionReqSeq = useRef(0);
     const searchReqSeq = useRef(0);
     const lastSearchKeyRef = useRef('');
@@ -210,6 +222,7 @@ export default function DownloadPage() {
     const packPickerRef = useRef<HTMLDivElement>(null);
     const [activeTags, setActiveTags] = useState<string[]>([]);
     const [excludedTags, setExcludedTags] = useState<string[]>([]);
+    const [selectedGameVersions, setSelectedGameVersions] = useState<string[]>([]);
     const [railQuery, setRailQuery] = useState('');
     const [filterOpen, setFilterOpen] = useState(false);
     const filterRef = useRef<HTMLDivElement>(null);
@@ -236,6 +249,8 @@ export default function DownloadPage() {
     const slideTimers = useRef<number[]>([]);
 
     const [prompt, setPrompt] = useState<'download' | null>(null);
+    /** 快速下载弹窗触发手动目录选择时，暂存对应的 token 与 versionId（兼容已选实例时下任意版本） */
+    const pendingDownloadRef = useRef<{ token: string; versionId: string } | null>(null);
 
     useEffect(() => {
         let alive = true;
@@ -307,29 +322,67 @@ export default function DownloadPage() {
     /** 运行环境类标签单独成组，其余标签归到“类别”。 */
     const ENV_TAGS = ['客户端', '服务端', '客户端或服务端', '通用'];
 
-    const tagCounts = useMemo(() => {
+    /** 构造发往后端的服务端筛选条件（仅模组分区生效：先筛选后出结果）。 */
+    const buildModSearchFilters = (
+        targetCategory: string,
+        targetInstance: InstanceInfo | undefined,
+        nextActiveTags: string[],
+        nextExcludedTags: string[],
+        nextGameVersions: string[],
+    ): SearchContentFilters | undefined => {
+        if (targetCategory !== 'mod') return undefined;
+        const includeLoaders = targetInstance ? [] : nextActiveTags.filter((tag) => isModLoaderTag(tag));
+        const excludeLoaders = targetInstance ? [] : nextExcludedTags.filter((tag) => isModLoaderTag(tag));
+        const includeCategories = nextActiveTags.filter((tag) => !isModLoaderTag(tag));
+        const excludeCategories = nextExcludedTags.filter((tag) => !isModLoaderTag(tag));
+        const gameVersions = targetInstance ? [] : nextGameVersions;
+        return {
+            gameVersions: gameVersions.length > 0 ? gameVersions : undefined,
+            loaders: includeLoaders.length > 0 ? includeLoaders : undefined,
+            excludedLoaders: excludeLoaders.length > 0 ? excludeLoaders : undefined,
+            categories: includeCategories.length > 0 ? includeCategories : undefined,
+            excludedCategories: excludeCategories.length > 0 ? excludeCategories : undefined,
+        };
+    };
+
+    const tagCounts = useMemo((): [string, number | undefined][] => {
+        if (category === 'mod') return [];
         const counter = new Map<string, number>();
         results.forEach((item) =>
             item.tags.forEach((tag) => {
-                if (category === 'mod' && isHiddenInModFilter(tag)) return;
+                if (isHiddenInModFilter(tag)) return;
                 counter.set(tag, (counter.get(tag) ?? 0) + 1);
             }),
         );
         return [...counter.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     }, [results, category]);
-    const envTags = tagCounts.filter(([tag]) => ENV_TAGS.includes(tag));
-    const loaderTags = tagCounts.filter(([tag]) => !ENV_TAGS.includes(tag) && isModLoaderTag(tag));
-    const kindTags = tagCounts.filter(([tag]) => !ENV_TAGS.includes(tag) && !isModLoaderTag(tag));
+
+    const envTags: [string, number | undefined][] =
+        category === 'mod' ? [] : tagCounts.filter(([tag]) => ENV_TAGS.includes(tag));
+    /** 模组分区：不选实例时展示完整预设加载器列表（含 BTA(Babric) 等），选了实例时隐藏加载器筛选。 */
+    const loaderTags: [string, number | undefined][] =
+        category === 'mod'
+            ? contentInstance
+                ? []
+                : MOD_LOADER_OPTIONS.map((tag) => [tag, undefined])
+            : tagCounts.filter(([tag]) => !ENV_TAGS.includes(tag) && isModLoaderTag(tag));
+    /** 模组分区：使用完整预设类别列表，由服务端先筛选再返回结果。 */
+    const kindTags: [string, number | undefined][] =
+        category === 'mod'
+            ? MOD_CATEGORY_OPTIONS.map((tag) => [tag, undefined])
+            : tagCounts.filter(([tag]) => !ENV_TAGS.includes(tag) && !isModLoaderTag(tag));
 
     const filteredResults = useMemo(() => {
         const keyword = railQuery.trim().toLowerCase();
-        const includeLoaders = activeTags.filter((tag) => isModLoaderTag(tag));
-        const includeOthers = activeTags.filter((tag) => !isModLoaderTag(tag));
+        const isServerFiltered = category === 'mod';
+        const includeLoaders = isServerFiltered ? [] : activeTags.filter((tag) => isModLoaderTag(tag));
+        const includeOthers = isServerFiltered ? [] : activeTags.filter((tag) => !isModLoaderTag(tag));
+        const localExcluded = isServerFiltered ? [] : excludedTags;
         const rows = results.filter((item) => {
             const loadersOk =
                 includeLoaders.length === 0 || includeLoaders.some((tag) => item.tags.includes(tag));
             const othersOk = includeOthers.every((tag) => item.tags.includes(tag));
-            const excludedOk = excludedTags.every((tag) => !item.tags.includes(tag));
+            const excludedOk = localExcluded.every((tag) => !item.tags.includes(tag));
             const keywordOk =
                 keyword.length === 0 ||
                 [item.name, item.description, item.author].some((field) => field.toLowerCase().includes(keyword));
@@ -338,7 +391,7 @@ export default function DownloadPage() {
         if (sort === 'downloads') rows.sort((a, b) => downloadWeight(b.downloads) - downloadWeight(a.downloads));
         else if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
         return rows;
-    }, [results, activeTags, excludedTags, railQuery, sort]);
+    }, [results, category, activeTags, excludedTags, railQuery, sort]);
 
     const resultPageCount = Math.max(1, Math.ceil(filteredResults.length / pageSize));
     const resultPage = Math.min(pageIndex, resultPageCount - 1);
@@ -380,26 +433,67 @@ export default function DownloadPage() {
     };
 
     const toggleTag = (tag: string) => {
-        setExcludedTags((current) => current.filter((entry) => entry !== tag));
-        setActiveTags((current) =>
-            current.includes(tag) ? current.filter((entry) => entry !== tag) : [...current, tag],
-        );
+        const nextExcluded = excludedTags.filter((entry) => entry !== tag);
+        const nextActive = activeTags.includes(tag)
+            ? activeTags.filter((entry) => entry !== tag)
+            : [...activeTags, tag];
+        setExcludedTags(nextExcluded);
+        setActiveTags(nextActive);
         setPageIndex(0);
+        if (category === 'mod') {
+            const nextFilters = buildModSearchFilters(
+                'mod',
+                contentInstance,
+                nextActive,
+                nextExcluded,
+                selectedGameVersions,
+            );
+            void search('mod', query, undefined, false, false, nextFilters);
+        }
     };
 
     const toggleExcludeTag = (tag: string) => {
-        setActiveTags((current) => current.filter((entry) => entry !== tag));
-        setExcludedTags((current) =>
-            current.includes(tag) ? current.filter((entry) => entry !== tag) : [...current, tag],
-        );
+        const nextActive = activeTags.filter((entry) => entry !== tag);
+        const nextExcluded = excludedTags.includes(tag)
+            ? excludedTags.filter((entry) => entry !== tag)
+            : [...excludedTags, tag];
+        setActiveTags(nextActive);
+        setExcludedTags(nextExcluded);
         setPageIndex(0);
+        if (category === 'mod') {
+            const nextFilters = buildModSearchFilters(
+                'mod',
+                contentInstance,
+                nextActive,
+                nextExcluded,
+                selectedGameVersions,
+            );
+            void search('mod', query, undefined, false, false, nextFilters);
+        }
+    };
+
+    const toggleGameVersion = (version: string) => {
+        const nextVersions = selectedGameVersions.includes(version)
+            ? selectedGameVersions.filter((entry) => entry !== version)
+            : [...selectedGameVersions, version];
+        setSelectedGameVersions(nextVersions);
+        setPageIndex(0);
+        if (category === 'mod' && !contentInstance) {
+            const nextFilters = buildModSearchFilters('mod', undefined, activeTags, excludedTags, nextVersions);
+            void search('mod', query, undefined, false, false, nextFilters);
+        }
     };
 
     const clearFilters = () => {
         setActiveTags([]);
         setExcludedTags([]);
+        setSelectedGameVersions([]);
         setRailQuery('');
         setPageIndex(0);
+        if (category === 'mod') {
+            const nextFilters = buildModSearchFilters('mod', contentInstance, [], [], []);
+            void search('mod', query, undefined, false, false, nextFilters);
+        }
     };
 
     /** 切分区：只换 key，搜索等旧内容淡出、新内容就位后由 handleShownChange 触发。 */
@@ -420,9 +514,29 @@ export default function DownloadPage() {
         const storedId = id.length === 0 ? NO_INSTANCE : id;
         setPickInstanceId(storedId);
         setRememberedPickInstanceId(storedId);
-        if (!CONTENT_SECTIONS.includes(section)) return;
         const next = id.length === 0 ? undefined : instanceCatalog?.items.find((item) => item.id === id);
-        void search(section, query, contentFilter(section, next, { game: packGame, loader: packLoader }), false);
+        let nextActive = activeTags;
+        let nextExcluded = excludedTags;
+        let nextVersions = selectedGameVersions;
+        if (next) {
+            // 选中具体实例时，自动清除手动勾选的加载器与游戏版本（改由实例的版本与加载器筛选）
+            nextActive = activeTags.filter((tag) => !isModLoaderTag(tag));
+            nextExcluded = excludedTags.filter((tag) => !isModLoaderTag(tag));
+            nextVersions = [];
+            setActiveTags(nextActive);
+            setExcludedTags(nextExcluded);
+            setSelectedGameVersions(nextVersions);
+        }
+        if (!CONTENT_SECTIONS.includes(section)) return;
+        const nextFilters = buildModSearchFilters(section, next, nextActive, nextExcluded, nextVersions);
+        void search(
+            section,
+            query,
+            contentFilter(section, next, { game: packGame, loader: packLoader }),
+            false,
+            false,
+            nextFilters,
+        );
     };
 
     /** 整合包分区：选游戏版本后按「版本 + 当前加载器」查缓存或重搜 */
@@ -448,7 +562,13 @@ export default function DownloadPage() {
         if (!CONTENT_SECTIONS.includes(shown as SectionKey)) return;
         const nextQuery = getCategoryQuery(shown);
         setQuery(nextQuery);
-        void search(shown, nextQuery, undefined, false);
+        setActiveTags([]);
+        setExcludedTags([]);
+        setSelectedGameVersions([]);
+        setRailQuery('');
+        const emptyFilters = buildModSearchFilters(shown, contentInstance, [], [], []);
+        // 左栏切换已经由 SplitPage 完成了整栏淡出，切到新分区时跳过旧列表的延后退场动画
+        void search(shown, nextQuery, undefined, false, true, emptyFilters);
     };
 
     const search = async (
@@ -456,9 +576,15 @@ export default function DownloadPage() {
         nextQuery: string = query,
         preset?: { game: string; loader: string },
         force = false,
+        skipExit = false,
+        filtersOverride?: SearchContentFilters,
     ) => {
         const filter = preset ?? contentFilter(nextCategory, contentInstance, { game: packGame, loader: packLoader });
-        const cacheKey = makeSearchCacheKey(nextCategory, nextQuery, filter.game, filter.loader);
+        const serverFilters =
+            filtersOverride !== undefined
+                ? filtersOverride
+                : buildModSearchFilters(nextCategory, contentInstance, activeTags, excludedTags, selectedGameVersions);
+        const cacheKey = makeSearchCacheKey(nextCategory, nextQuery, filter.game, filter.loader, serverFilters);
         setCategoryQuery(nextCategory, nextQuery);
 
         // 非强制刷新且当前展示的正是同一组搜索过滤条件：保持现状不自动刷新
@@ -479,8 +605,6 @@ export default function DownloadPage() {
                 setResults(cached.items);
                 setListWaveBatch((n) => n + 1);
                 setPageIndex(0);
-                setActiveTags([]);
-                setExcludedTags([]);
                 setStatus(cached.status);
                 return;
             }
@@ -488,7 +612,7 @@ export default function DownloadPage() {
 
         const seq = ++searchReqSeq.current;
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const shouldExit = !reducedMotion && !selected && resultsCountRef.current > 0;
+        const shouldExit = !skipExit && !reducedMotion && !selected && resultsCountRef.current > 0;
         const exitMs = shouldExit ? Math.min(340, 200 + Math.min(resultsCountRef.current, 8) * 16) : 0;
 
         setSelected(null);
@@ -496,7 +620,13 @@ export default function DownloadPage() {
         setStatus('正在搜索 Modrinth…');
 
         // 发起搜索请求与退场动画并行：不额外拉长等待时间
-        const requestPromise = searchContent(nextCategory, nextQuery.trim(), filter.game, filter.loader);
+        const requestPromise = searchContent(
+            nextCategory,
+            nextQuery.trim(),
+            filter.game,
+            filter.loader,
+            serverFilters,
+        );
 
         if (shouldExit) {
             setListExiting(true);
@@ -510,8 +640,6 @@ export default function DownloadPage() {
         setSearching(true);
         setResults([]);
         setPageIndex(0);
-        setActiveTags([]);
-        setExcludedTags([]);
 
         const result = await requestPromise;
         if (seq !== searchReqSeq.current) return;
@@ -563,12 +691,43 @@ export default function DownloadPage() {
         };
     }, [packGameOpen, packLoaderOpen]);
 
+    const loadDetail = async (item: ContentItem, force = false) => {
+        const seq = ++detailReqSeq.current;
+        if (!force) {
+            const cached = getCachedDetail(item.id);
+            if (cached) {
+                setDetail(cached);
+                setDetailLoading(false);
+                setDetailError('');
+                return;
+            }
+        }
+        setDetail(null);
+        setDetailError('');
+        setDetailLoading(true);
+        try {
+            const result = await getContentDetail(item.id);
+            if (seq !== detailReqSeq.current) return;
+            setCachedDetail(item.id, result);
+            setDetail(result);
+        } catch (error) {
+            if (seq !== detailReqSeq.current) return;
+            setDetail(null);
+            setDetailError(error instanceof Error ? error.message : '读取项目详情失败。');
+        } finally {
+            if (seq === detailReqSeq.current) {
+                setDetailLoading(false);
+            }
+        }
+    };
+
     const showDetail = (item: ContentItem) => {
         setSelected(item);
         setVersions(null);
         setVersionsHint('正在读取兼容版本…');
         setVersionId('');
         setTargetMode(contentInstance ? 'instance' : 'local');
+        void loadDetail(item);
         void loadVersions(item);
     };
 
@@ -650,6 +809,9 @@ export default function DownloadPage() {
         }
     };
 
+    const [addInstanceItem, setAddInstanceItem] = useState<ContentItem | null>(null);
+    const [cardAddStates, setCardAddStates] = useState<Record<string, 'idle' | 'loading' | 'done'>>({});
+
     const queueDownload = async () => {
         if (!versions || versionId.length === 0) {
             setStatus('请选择资源版本。');
@@ -657,11 +819,118 @@ export default function DownloadPage() {
         }
         const localOnly = !contentInstance || category === 'modpack' || category === 'datapack';
         if (localOnly || targetMode === 'local') {
+            pendingDownloadRef.current = { token: versions.token, versionId };
             setPrompt('download');
             return;
         }
-        await queueContentVersion(versions.token, versionId, 'instance');
-        setStatus('下载请求已提交，请查看任务列表。');
+        try {
+            const result = await queueContentVersion(
+                versions.token,
+                versionId,
+                'instance',
+                '',
+                contentInstance.id,
+            );
+            setStatus(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : '提交安装任务失败。');
+        }
+    };
+
+    const queueQuickDownload = async (
+        token: string,
+        nextVersionId: string,
+        mode: 'instance' | 'local',
+    ) => {
+        if (!token || !nextVersionId) return;
+        if (mode === 'instance') {
+            if (!contentInstance) {
+                setStatus('请先选择目标实例。');
+                return;
+            }
+            try {
+                const result = await queueContentVersion(
+                    token,
+                    nextVersionId,
+                    'instance',
+                    '',
+                    contentInstance.id,
+                );
+                setStatus(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
+            } catch (error) {
+                setStatus(error instanceof Error ? error.message : '提交安装任务失败。');
+            }
+            return;
+        }
+        pendingDownloadRef.current = { token, versionId: nextVersionId };
+        setPrompt('download');
+    };
+
+    /** 模组列表卡片点击「添加到实例」：已选实例时直接下载安装，未选实例时弹出兼容实例选择窗。 */
+    const handleAddModToInstance = async (item: ContentItem) => {
+        if (!contentInstance) {
+            setAddInstanceItem(item);
+            return;
+        }
+        const loader = instanceLoaderKey(contentInstance);
+        if (loader === 'vanilla') {
+            setStatus(`实例「${contentInstance.displayName}」未安装模组加载器，无法添加模组。`);
+            return;
+        }
+        if (cardAddStates[item.id] === 'loading') return;
+
+        setCardAddStates((prev) => ({ ...prev, [item.id]: 'loading' }));
+        try {
+            const game = contentInstance.minecraft;
+            const cacheKey = makeVersionsCacheKey(item.id, game, loader);
+            let versionResult = getCachedVersions(cacheKey);
+            if (!versionResult) {
+                versionResult = await listContentVersions(item.id, {
+                    requestId: `${item.id}-quick-add`,
+                    game,
+                    loader,
+                });
+                setCachedVersions(cacheKey, versionResult);
+            }
+            const picked = pickPreferredVersion(versionResult.items, getPreferReleaseDownload());
+            if (!picked || !versionResult.token) {
+                setStatus(
+                    `未找到兼容 ${contentInstance.displayName}（${game} · ${contentInstance.loader}）的「${item.name}」版本。`,
+                );
+                setCardAddStates((prev) => ({ ...prev, [item.id]: 'idle' }));
+                return;
+            }
+            await queueContentVersion(
+                versionResult.token,
+                picked.id,
+                'instance',
+                '',
+                contentInstance.id,
+            );
+            setStatus(
+                `已提交安装 ${item.name}（${picked.name}）到实例「${contentInstance.displayName}」。`,
+            );
+            setCardAddStates((prev) => ({ ...prev, [item.id]: 'done' }));
+            const timer = window.setTimeout(() => {
+                setCardAddStates((prev) =>
+                    prev[item.id] === 'done' ? { ...prev, [item.id]: 'idle' } : prev,
+                );
+            }, 2500);
+            slideTimers.current.push(timer);
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : `安装 ${item.name} 失败。`);
+            setCardAddStates((prev) => ({ ...prev, [item.id]: 'idle' }));
+        }
+    };
+
+    /** 「添加到实例」弹窗内点击某个兼容实例右侧的安装按钮。 */
+    const handleDialogInstallToInstance = async (
+        instance: InstanceInfo,
+        token: string,
+        version: ResourceVersionInfo,
+    ) => {
+        await queueContentVersion(token, version.id, 'instance', '', instance.id);
+        setStatus(`已提交安装 ${version.name} 到实例「${instance.displayName}」。`);
     };
 
     const bookmark = async (item: ContentItem) => {
@@ -842,8 +1111,16 @@ export default function DownloadPage() {
                                         {selected ? (
                                             <ContentDetail
                                                 item={selected}
-                                                categoryLabel={t(CATEGORY_LABELS[category] ?? 'download.list')}
+                                                categoryLabel={t(CATEGORY_LABELS[viewCategory] ?? 'download.list')}
                                                 scopedInstance={contentInstance}
+                                                detail={detail}
+                                                detailLoading={detailLoading}
+                                                detailError={detailError}
+                                                onReloadDetail={() => void loadDetail(selected, true)}
+                                                bookmarked={
+                                                    bookmarks?.some((favorite) => favorite.id === selected.id) ?? false
+                                                }
+                                                onToggleBookmark={() => void bookmark(selected)}
                                                 versions={versions}
                                                 versionsLoading={versionsLoading}
                                                 versionsExiting={versionsExiting}
@@ -859,6 +1136,9 @@ export default function DownloadPage() {
                                                 }
                                                 onLoadVersions={() => void loadVersions(selected, true)}
                                                 onDownload={() => void queueDownload()}
+                                                onQuickDownload={(token, vid, mode) =>
+                                                    void queueQuickDownload(token, vid, mode)
+                                                }
                                                 onBack={closeContentDetail}
                                             />
                                         ) : (
@@ -949,12 +1229,22 @@ export default function DownloadPage() {
                                                         open={filterOpen}
                                                         onToggle={() => setFilterOpen((current) => !current)}
                                                         onClose={() => setFilterOpen(false)}
-                                                        activeCount={activeTags.length + excludedTags.length}
+                                                        activeCount={
+                                                            activeTags.length +
+                                                            excludedTags.length +
+                                                            (viewCategory === 'mod' && !contentInstance
+                                                                ? selectedGameVersions.length
+                                                                : 0)
+                                                        }
                                                         railQuery={railQuery}
                                                         onRailQueryChange={(value) => {
                                                             setRailQuery(value);
                                                             setPageIndex(0);
                                                         }}
+                                                        showGameVersions={viewCategory === 'mod' && !contentInstance}
+                                                        vanillaVersions={vanilla}
+                                                        selectedGameVersions={selectedGameVersions}
+                                                        onToggleGameVersion={toggleGameVersion}
                                                         envTags={envTags}
                                                         loaderTags={loaderTags}
                                                         kindTags={kindTags}
@@ -981,10 +1271,21 @@ export default function DownloadPage() {
                                                     onSubmit={() => void search(viewCategory, query, undefined, true)}
                                                 />
 
-                                                {activeTags.length + excludedTags.length > 0 ? (
+                                                {activeTags.length +
+                                                    excludedTags.length +
+                                                    (viewCategory === 'mod' && !contentInstance
+                                                        ? selectedGameVersions.length
+                                                        : 0) >
+                                                0 ? (
                                                     <ActiveFilters
+                                                        gameVersions={
+                                                            viewCategory === 'mod' && !contentInstance
+                                                                ? selectedGameVersions
+                                                                : []
+                                                        }
                                                         tags={activeTags}
                                                         excludedTags={excludedTags}
+                                                        onRemoveGameVersion={toggleGameVersion}
                                                         onRemoveTag={toggleTag}
                                                         onRemoveExcludedTag={toggleExcludeTag}
                                                         onClear={clearFilters}
@@ -1015,6 +1316,19 @@ export default function DownloadPage() {
                                                                 bookmarks?.some(
                                                                     (favorite) => favorite.id === item.id,
                                                                 ) ?? false
+                                                            }
+                                                            onAddToInstance={
+                                                                viewCategory === 'mod'
+                                                                    ? () => void handleAddModToInstance(item)
+                                                                    : undefined
+                                                            }
+                                                            addState={cardAddStates[item.id] ?? 'idle'}
+                                                            addTooltip={
+                                                                viewCategory === 'mod'
+                                                                    ? contentInstance
+                                                                        ? `直接下载并安装到「${contentInstance.displayName}」`
+                                                                        : '选择兼容实例并下载安装'
+                                                                    : undefined
                                                             }
                                                             onOpen={() => openContentDetail(item)}
                                                             onToggleBookmark={() => void bookmark(item)}
@@ -1094,13 +1408,27 @@ export default function DownloadPage() {
 
             <DownloadPrompts
                 prompt={prompt}
-                onCancel={() => setPrompt(null)}
-                onPickDownloadDir={(path) => {
+                onCancel={() => {
+                    pendingDownloadRef.current = null;
                     setPrompt(null);
-                    if (!versions || versionId.length === 0) return;
-                    void queueContentVersion(versions.token, versionId, 'local', path);
+                }}
+                onPickDownloadDir={(path) => {
+                    const target = pendingDownloadRef.current ??
+                        (versions && versionId.length > 0 ? { token: versions.token, versionId } : null);
+                    pendingDownloadRef.current = null;
+                    setPrompt(null);
+                    if (!target) return;
+                    void queueContentVersion(target.token, target.versionId, 'local', path);
                     setStatus('下载请求已提交，请查看任务列表。');
                 }}
+            />
+
+            <AddToInstanceDialog
+                open={addInstanceItem !== null}
+                item={addInstanceItem}
+                instances={instanceCatalog?.items ?? []}
+                onClose={() => setAddInstanceItem(null)}
+                onInstallToInstance={handleDialogInstallToInstance}
             />
 
             {instanceOpen ? (

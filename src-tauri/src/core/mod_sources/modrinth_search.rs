@@ -12,6 +12,7 @@ const MOD_LOADERS: &[&str] = &[
     "cleanroom",
     "fabric",
     "forge",
+    "java-agent",
     "legacy-fabric",
     "liteloader",
     "modloader",
@@ -21,6 +22,15 @@ const MOD_LOADERS: &[&str] = &[
     "quilt",
     "rift",
 ];
+
+#[derive(Default)]
+pub(crate) struct SearchFilters {
+    pub(crate) game_versions: Vec<String>,
+    pub(crate) loaders: Vec<String>,
+    pub(crate) excluded_loaders: Vec<String>,
+    pub(crate) categories: Vec<String>,
+    pub(crate) excluded_categories: Vec<String>,
+}
 
 #[derive(Deserialize)]
 struct SearchResponse {
@@ -71,16 +81,67 @@ impl From<Project> for ContentItem {
     }
 }
 
-fn search_url(query: &str, game: &str, loader: &str) -> Url {
+fn push_unique_normalized(target: &mut Vec<String>, raw: &str, lowercase: bool, skip_vanilla: bool) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let normalized = if lowercase {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_owned()
+    };
+    if skip_vanilla && normalized.eq_ignore_ascii_case("vanilla") {
+        return;
+    }
+    if !target.contains(&normalized) {
+        target.push(normalized);
+    }
+}
+
+fn search_url(query: &str, filters: &SearchFilters) -> Url {
     let mut facets = vec![vec!["project_type:mod".to_owned()]];
-    if !game.is_empty() {
-        facets.push(vec![format!("versions:{game}")]);
+
+    let mut versions = Vec::new();
+    for v in &filters.game_versions {
+        push_unique_normalized(&mut versions, v, false, false);
     }
-    let loader = loader.to_ascii_lowercase();
-    // Unmodded instances can still browse mods for their Minecraft version.
-    if !loader.is_empty() && loader != "vanilla" {
-        facets.push(vec![format!("categories:{loader}")]);
+    if !versions.is_empty() {
+        facets.push(versions.into_iter().map(|v| format!("versions:{v}")).collect());
     }
+
+    let mut loaders = Vec::new();
+    for l in &filters.loaders {
+        push_unique_normalized(&mut loaders, l, true, true);
+    }
+    if !loaders.is_empty() {
+        facets.push(loaders.into_iter().map(|l| format!("categories:{l}")).collect());
+    }
+
+    let mut excluded_loaders = Vec::new();
+    for l in &filters.excluded_loaders {
+        push_unique_normalized(&mut excluded_loaders, l, true, true);
+    }
+    for l in excluded_loaders {
+        facets.push(vec![format!("categories!={l}")]);
+    }
+
+    let mut categories = Vec::new();
+    for c in &filters.categories {
+        push_unique_normalized(&mut categories, c, true, false);
+    }
+    for c in categories {
+        facets.push(vec![format!("categories:{c}")]);
+    }
+
+    let mut excluded_categories = Vec::new();
+    for c in &filters.excluded_categories {
+        push_unique_normalized(&mut excluded_categories, c, true, false);
+    }
+    for c in excluded_categories {
+        facets.push(vec![format!("categories!={c}")]);
+    }
+
     let mut url = Url::parse("https://api.modrinth.com/v2/search").expect("fixed Modrinth URL");
     url.query_pairs_mut()
         .append_pair("query", query)
@@ -92,11 +153,10 @@ fn search_url(query: &str, game: &str, loader: &str) -> Url {
 pub(crate) async fn search(
     client: &Client,
     query: &str,
-    game: &str,
-    loader: &str,
+    filters: &SearchFilters,
 ) -> Result<Vec<ContentItem>, reqwest::Error> {
     let response = client
-        .get(search_url(query, game, loader))
+        .get(search_url(query, filters))
         .send()
         .await?
         .error_for_status()?
@@ -125,7 +185,14 @@ mod tests {
                 ]),
             ),
         ] {
-            let url = search_url("A & B", "1.21.1", loader);
+            let url = search_url(
+                "A & B",
+                &SearchFilters {
+                    game_versions: vec!["1.21.1".into()],
+                    loaders: vec![loader.into()],
+                    ..Default::default()
+                },
+            );
             let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
             assert_eq!(params["query"], "A & B");
             assert_eq!(
@@ -133,5 +200,31 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn search_supports_bta_babric_multiple_versions_and_exclusions() {
+        let url = search_url(
+            "",
+            &SearchFilters {
+                game_versions: vec!["1.21.1".into(), "1.20.1".into()],
+                loaders: vec!["bta-babric".into(), "Fabric".into()],
+                excluded_loaders: vec!["forge".into()],
+                categories: vec!["optimization".into()],
+                excluded_categories: vec!["cursed".into()],
+            },
+        );
+        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&params["facets"]).unwrap(),
+            serde_json::json!([
+                ["project_type:mod"],
+                ["versions:1.21.1", "versions:1.20.1"],
+                ["categories:bta-babric", "categories:fabric"],
+                ["categories!=forge"],
+                ["categories:optimization"],
+                ["categories!=cursed"]
+            ])
+        );
     }
 }
