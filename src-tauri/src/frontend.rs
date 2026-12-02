@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::http::{header, Request, Response, StatusCode};
+use tauri::http::{Request, Response, StatusCode, header};
 
 /// 内核 API 的版本。破坏性改动时升主版本，并在 `frontend.json` 的
 /// `kernelApi` 里用 semver 范围声明兼容性。
@@ -208,10 +208,7 @@ pub fn resolve_dir(dir: &Path) -> Result<Frontend, String> {
         ));
     }
     if !dir.join(&entry).is_file() {
-        return Err(format!(
-            "入口文件不存在：{}",
-            dir.join(&entry).display()
-        ));
+        return Err(format!("入口文件不存在：{}", dir.join(&entry).display()));
     }
 
     Ok(Frontend {
@@ -229,8 +226,8 @@ fn check_kernel_api(range: &str, manifest_path: &Path) -> Result<(), String> {
             manifest_path.display()
         )
     })?;
-    let version = semver::Version::parse(KERNEL_API_VERSION)
-        .expect("KERNEL_API_VERSION 必须是合法 semver");
+    let version =
+        semver::Version::parse(KERNEL_API_VERSION).expect("KERNEL_API_VERSION 必须是合法 semver");
     if !requirement.matches(&version) {
         return Err(format!(
             "该前端要求内核 API {range}，当前内核是 {KERNEL_API_VERSION}；请升级前端或换用兼容的内核版本"
@@ -316,10 +313,9 @@ fn read_file(path: &Path) -> Response<Vec<u8>> {
         Ok(bytes) => {
             let mut response = Response::new(bytes);
             let mime = mime_for(path);
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                header::HeaderValue::from_static(mime),
-            );
+            response
+                .headers_mut()
+                .insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
             // 开发期前端经常改文件，不做缓存，避免作者改了看不到效果。
             response.headers_mut().insert(
                 header::CACHE_CONTROL,
@@ -429,7 +425,10 @@ mod tests {
     fn rejects_incompatible_kernel_api() {
         let dir = fixture(r#"{"name":"Demo","version":"1.0.0","kernelApi":"^2.0"}"#);
         let error = resolve_dir(dir.path()).unwrap_err();
-        assert!(error.contains("^2.0") && error.contains(KERNEL_API_VERSION), "{error}");
+        assert!(
+            error.contains("^2.0") && error.contains(KERNEL_API_VERSION),
+            "{error}"
+        );
     }
 
     #[test]

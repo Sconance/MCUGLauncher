@@ -24,10 +24,10 @@ use crate::{
         launch_profile::VersionProfile,
     },
     demo::StateResource,
-    launcher_config::LauncherConfig,
+    launch_options,
     model::{
-        AccountInfo, ApiError, GameSessionInfo, JavaInfo, LaunchAcceptedInfo, ResourceKeyInfo,
-        SavedInfo, TaskInfo,
+        AccountInfo, ApiError, GameSessionInfo, JavaInfo, LaunchAcceptedInfo, LaunchSettings,
+        ResourceKeyInfo, SavedInfo, TaskInfo,
     },
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResource, TaskInfoError, TaskResultInfo,
@@ -40,7 +40,7 @@ struct LaunchRequest {
     task_id: String,
     instance: PathBuf,
     name: String,
-    config: LauncherConfig,
+    settings: LaunchSettings,
     player: PlayerProfile,
 }
 
@@ -117,7 +117,7 @@ pub fn launch_game(
         task_id: task_id.clone(),
         instance: PathBuf::from(path),
         name: instance.name.clone(),
-        config: data.state.config.clone(),
+        settings: launch_options::resolve(backend.config_dir(), &instance_id, &data.state.config).0,
         player,
     };
     let now = timestamp();
@@ -209,7 +209,7 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
         let version = VersionProfile::resolve(versions, &request.name)?;
         launch_phase(&backend, &request.task_id, "selectingJava")?;
         let java = select_java(
-            &request.config.java,
+            &request.settings.java,
             version.required_java(),
             &backend.config_dir().join("java-runtimes"),
         )?;
@@ -221,9 +221,13 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
                 version_dir: &request.instance,
                 java: &java,
                 player: &request.player,
-                ram_mb: request.config.ram.clamp(512, 65536) as u32,
-                width: request.config.width.clamp(640, 7680) as u32,
-                height: request.config.height.clamp(480, 4320) as u32,
+                ram_mb: request.settings.ram_mb.clamp(512, 65536) as u32,
+                width: request.settings.width.clamp(640, 7680) as u32,
+                height: request.settings.height.clamp(480, 4320) as u32,
+                jvm_arguments: &request.settings.jvm_arguments,
+                server: &request.settings.server,
+                full_screen: request.settings.full_screen,
+                auto_chinese: request.settings.auto_chinese,
             },
         )
     })();

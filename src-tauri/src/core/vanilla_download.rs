@@ -105,12 +105,38 @@ pub(crate) fn safe_component(value: &str) -> bool {
         && value != "."
         && value != ".."
         && !value.ends_with(['.', ' '])
-        && !value.chars().any(|ch| ch.is_control() || "/\\:<>*?\"|".contains(ch))
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || "/\\:<>*?\"|".contains(ch))
         && !matches!(
-            value.split('.').next().unwrap_or_default().to_ascii_uppercase().as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4"
-                | "COM5" | "COM6" | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2"
-                | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+            value
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
         )
 }
 
@@ -140,7 +166,10 @@ pub fn download_vanilla(
     mut report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
 ) -> io::Result<()> {
     if !safe_component(version_id) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "无效的版本 ID。"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "无效的版本 ID。",
+        ));
     }
     report("manifest", None)?;
     let version = available_versions(client)
@@ -161,13 +190,14 @@ fn install_version(
     let versions_dir = root.join("versions");
     fs::create_dir_all(&versions_dir)?;
     let destination = versions_dir.join(version_id);
-    let staging = tempfile::Builder::new().prefix(".mcug-install-").tempdir_in(&versions_dir)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".mcug-install-")
+        .tempdir_in(&versions_dir)?;
     let metadata_path = staging.path().join(format!("{version_id}.json"));
     report("metadata", None)?;
-    let metadata: Metadata = serde_json::from_value(download_version_metadata(
-        client, version, &metadata_path,
-    )?)
-    .map_err(|error| invalid(format!("版本 JSON 缺少原版安装所需信息：{error}")))?;
+    let metadata: Metadata =
+        serde_json::from_value(download_version_metadata(client, version, &metadata_path)?)
+            .map_err(|error| invalid(format!("版本 JSON 缺少原版安装所需信息：{error}")))?;
 
     let asset_id = &metadata.asset_index.id;
     if !safe_component(asset_id) {
@@ -186,19 +216,29 @@ fn install_version(
     let arch = if ARCH == "aarch64" { "arm64" } else { ARCH };
     for library in metadata.libraries {
         if library.rules.as_ref().is_some_and(|rules| {
-            !rules.iter().rev().find(|rule| rule.applies(os, arch))
+            !rules
+                .iter()
+                .rev()
+                .find(|rule| rule.applies(os, arch))
                 .is_some_and(|rule| rule.action == "allow")
         }) {
             continue;
         }
         if let Some(artifact) = library.downloads.artifact {
-            artifacts.entry(library_path(&artifact, root)?).or_insert(artifact);
+            artifacts
+                .entry(library_path(&artifact, root)?)
+                .or_insert(artifact);
         }
         if let Some(classifier) = library.natives.get(os) {
             let classifier = classifier.replace("${arch}", &usize::BITS.to_string());
-            let artifact = library.downloads.classifiers.get(&classifier)
+            let artifact = library
+                .downloads
+                .classifiers
+                .get(&classifier)
                 .ok_or_else(|| invalid(format!("找不到原生库 {classifier}。")))?;
-            artifacts.entry(library_path(artifact, root)?).or_insert_with(|| artifact.clone());
+            artifacts
+                .entry(library_path(artifact, root)?)
+                .or_insert_with(|| artifact.clone());
         }
     }
     for asset in assets.objects.into_values() {
@@ -206,26 +246,34 @@ fn install_version(
             return Err(invalid("无效的资源文件 SHA-1。"));
         }
         let relative = format!("{}/{}", &asset.hash[..2], asset.hash);
-        artifacts.entry(root.join("assets/objects").join(&relative)).or_insert(Artifact {
-            url: format!("https://resources.download.minecraft.net/{relative}"),
-            sha1: asset.hash,
-            size: Some(asset.size),
-            path: None,
-        });
+        artifacts
+            .entry(root.join("assets/objects").join(&relative))
+            .or_insert(Artifact {
+                url: format!("https://resources.download.minecraft.net/{relative}"),
+                sha1: asset.hash,
+                size: Some(asset.size),
+                path: None,
+            });
     }
 
     const CONCURRENT_FILES: usize = 8;
     let artifacts: Vec<_> = artifacts.into_iter().collect();
     let total = artifacts.len() as u64;
     for (batch, artifacts) in artifacts.chunks(CONCURRENT_FILES).enumerate() {
-        report("downloading", Some(((batch * CONCURRENT_FILES) as u64, total)))?;
+        report(
+            "downloading",
+            Some(((batch * CONCURRENT_FILES) as u64, total)),
+        )?;
         thread::scope(|scope| {
-            let transfers: Vec<_> = artifacts.iter()
+            let transfers: Vec<_> = artifacts
+                .iter()
                 .map(|(path, artifact)| scope.spawn(move || fetch(client, artifact, path)))
                 .collect();
             let mut result = Ok(());
             for transfer in transfers {
-                let finished = transfer.join().unwrap_or_else(|_| Err(io::Error::other("下载线程异常退出。")));
+                let finished = transfer
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("下载线程异常退出。")));
                 result = result.and(finished);
             }
             result
@@ -233,7 +281,12 @@ fn install_version(
     }
     report("committing", Some((total, total)))?;
     match fs::symlink_metadata(&destination) {
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标版本目录已存在。")),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "目标版本目录已存在。",
+            ));
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -241,7 +294,10 @@ fn install_version(
 }
 
 pub(super) fn library_path(artifact: &Artifact, root: &Path) -> io::Result<PathBuf> {
-    let relative = artifact.path.as_deref().filter(|path| path.split('/').all(safe_component))
+    let relative = artifact
+        .path
+        .as_deref()
+        .filter(|path| path.split('/').all(safe_component))
         .ok_or_else(|| invalid("版本 JSON 中的库文件路径无效。"))?;
     Ok(root.join("libraries").join(relative))
 }

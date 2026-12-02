@@ -118,7 +118,6 @@ const DEMO_UNSUPPORTED: &[&str] = &[
     "check_updates",
     "preview_updates",
     "apply_updates",
-    "save_launch_options",
 ];
 
 #[derive(Debug, Serialize)]
@@ -205,7 +204,9 @@ mod tests {
     /// 从 `lib.rs` 的 `generate_handler![...]` 里抠出注册的命令名。
     fn registered_commands() -> Vec<&'static str> {
         let source = include_str!("../lib.rs");
-        let start = source.find("generate_handler![").expect("找不到 generate_handler");
+        let start = source
+            .find("generate_handler![")
+            .expect("找不到 generate_handler");
         let block = &source[start..];
         let mut names = Vec::new();
         for line in block.lines() {
@@ -248,5 +249,8 @@ mod tests {
     #[test]
     fn manifest_only_lists_real_methods() {
         assert_eq!(METHODS.len(), 68);
+        assert_eq!(DEMO_UNSUPPORTED.len(), 19);
+        assert!(METHODS.contains(&"save_launch_options"));
+        assert!(!DEMO_UNSUPPORTED.contains(&"save_launch_options"));
     }
 }

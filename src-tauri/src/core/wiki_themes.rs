@@ -89,9 +89,11 @@ fn clean_wiki_markup(raw: &str) -> String {
     static LINK_PLAIN_RE: OnceLock<Regex> = OnceLock::new();
     static TEMPLATE_RE: OnceLock<Regex> = OnceLock::new();
 
-    let ref_re = REF_RE.get_or_init(|| Regex::new(r"(?is)<ref[^>]*>.*?</ref>|<ref[^/>]*/>").unwrap());
+    let ref_re =
+        REF_RE.get_or_init(|| Regex::new(r"(?is)<ref[^>]*>.*?</ref>|<ref[^/>]*/>").unwrap());
     let html_re = HTML_RE.get_or_init(|| Regex::new(r"<[^>]+>").unwrap());
-    let link_label_re = LINK_LABEL_RE.get_or_init(|| Regex::new(r"\[\[[^\[\]|]+\|([^\[\]]+)\]\]").unwrap());
+    let link_label_re =
+        LINK_LABEL_RE.get_or_init(|| Regex::new(r"\[\[[^\[\]|]+\|([^\[\]]+)\]\]").unwrap());
     let link_plain_re = LINK_PLAIN_RE.get_or_init(|| Regex::new(r"\[\[([^\[\]|]+)\]\]").unwrap());
     let template_re = TEMPLATE_RE.get_or_init(|| Regex::new(r"\{\{[^{}]*\}\}").unwrap());
 
@@ -100,10 +102,7 @@ fn clean_wiki_markup(raw: &str) -> String {
     let step = link_label_re.replace_all(&step, "$1");
     let step = link_plain_re.replace_all(&step, "$1");
     let step = template_re.replace_all(&step, "");
-    step.replace("'''", "")
-        .replace("''", "")
-        .trim()
-        .to_string()
+    step.replace("'''", "").replace("''", "").trim().to_string()
 }
 
 fn is_ignored_heading(title: &str) -> bool {
@@ -143,8 +142,9 @@ fn parse_heading_theme(raw_heading: &str) -> Option<(Option<String>, String)> {
         return None;
     }
 
-    let ver_then_theme = VER_THEN_THEME
-        .get_or_init(|| Regex::new(r"^(\d+\.\d+(?:\.\d+)?)\s*[（(：:\-—]\s*([^）)]+?)\s*[）)]?$").unwrap());
+    let ver_then_theme = VER_THEN_THEME.get_or_init(|| {
+        Regex::new(r"^(\d+\.\d+(?:\.\d+)?)\s*[（(：:\-—]\s*([^）)]+?)\s*[）)]?$").unwrap()
+    });
     if let Some(caps) = ver_then_theme.captures(&cleaned) {
         let ver = caps[1].to_string();
         let theme = caps[2].trim().to_string();
@@ -153,8 +153,9 @@ fn parse_heading_theme(raw_heading: &str) -> Option<(Option<String>, String)> {
         }
     }
 
-    let theme_then_ver = THEME_THEN_VER
-        .get_or_init(|| Regex::new(r"^([^（(]+?)\s*[（(]\s*(\d+\.\d+(?:\.\d+)?)\s*[）)]$").unwrap());
+    let theme_then_ver = THEME_THEN_VER.get_or_init(|| {
+        Regex::new(r"^([^（(]+?)\s*[（(]\s*(\d+\.\d+(?:\.\d+)?)\s*[）)]$").unwrap()
+    });
     if let Some(caps) = theme_then_ver.captures(&cleaned) {
         let theme = caps[1].trim().to_string();
         let ver = caps[2].to_string();
@@ -178,7 +179,8 @@ pub fn parse_wiki_themes(wikitext: &str) -> BTreeMap<String, String> {
     static HEADING_RE: OnceLock<Regex> = OnceLock::new();
     static RELEASE_CELL_RE: OnceLock<Regex> = OnceLock::new();
 
-    let heading_re = HEADING_RE.get_or_init(|| Regex::new(r"^={2,4}\s*(.+?)\s*={2,4}\s*$").unwrap());
+    let heading_re =
+        HEADING_RE.get_or_init(|| Regex::new(r"^={2,4}\s*(.+?)\s*={2,4}\s*$").unwrap());
     // 只匹配表格单元格或列表项开头的正式版链接（如 `| [[Java版 26.4|26.4]]`、`* [[Java版 1.21.4]]`）
     let release_cell_re = RELEASE_CELL_RE.get_or_init(|| {
         Regex::new(r"^(?:\|\s*|!\s*|\*+\s*)\[\[Java版\s+(\d+\.\d+(?:\.\d+)?)(?:\|[^\[\]]*)?\]\]")
@@ -226,12 +228,10 @@ pub fn load_or_refresh_themes(
     force_refresh: bool,
 ) -> Result<BTreeMap<String, String>, String> {
     let cached = read_cache(cache_path);
-    if !force_refresh {
-        if let Some(ref hit) = cached {
-            let age = now_unix_secs().saturating_sub(hit.fetched_at);
-            if age < CACHE_TTL_SECS {
-                return Ok(hit.themes.clone());
-            }
+    if !force_refresh && let Some(ref hit) = cached {
+        let age = now_unix_secs().saturating_sub(hit.fetched_at);
+        if age < CACHE_TTL_SECS {
+            return Ok(hit.themes.clone());
         }
     }
 

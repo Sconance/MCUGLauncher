@@ -29,24 +29,6 @@ use std::collections::HashMap;
 
 use crate::launcher_config::LauncherConfig;
 
-impl Default for TaskInfo {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            name: String::new(),
-            kind: String::new(),
-            instance_id: None,
-            status: String::new(),
-            phase: String::new(),
-            progress: None,
-            allowed_actions: Vec::new(),
-            error: None,
-            result: None,
-            created_at: String::new(),
-            updated_at: String::new(),
-        }
-    }
-}
 pub use crate::schema_dto::generated::instances::{
     DataSourceSet, FavoriteInfo, InstanceCatalogInfo, InstanceInfo, LauncherOverview, ModInfo,
     SavedServerInfo, SettingsInfo, VersionChoice, VersionGroupInfo,
