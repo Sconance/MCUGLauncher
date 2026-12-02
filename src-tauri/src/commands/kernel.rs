@@ -193,6 +193,13 @@ mod tests {
         "use_frontend",
         "reload_frontend",
         "remove_frontend",
+        "open_frontend_switcher",
+        "close_frontend_switcher",
+        "get_escape_shortcut",
+        "set_escape_shortcut",
+        "trigger_escape_shortcut",
+        "confirm_frontend_boot",
+        "frontend_heartbeat",
     ];
 
     /// 从 `lib.rs` 的 `generate_handler![...]` 里抠出注册的命令名。
@@ -240,6 +247,6 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 67);
+        assert_eq!(METHODS.len(), 68);
     }
 }
