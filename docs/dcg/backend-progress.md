@@ -1,6 +1,6 @@
 # 后端任务进度
 
-更新日期为 2026-11-26。记录基于 `tauri-feat/下载和启动` 的本地提交 `9385798` 及当前工作区的加载器和整合包改动。
+更新日期为 2026-12-02。基于 `tauri-feat/mod-management` 的 `c509910`（已合并 PR #28：PR1 磁盘模组管理 + PR2 安装到实例；上游 `66f2915`）。
 
 ## 已接通的桌面端功能
 
@@ -18,15 +18,16 @@
 
 - 能力清单已与实际实现对齐（20 项未实现）。[能力清单同步报告](2026-11-28-capability-manifest.md)
 - **加载器与登录。** OptiFine、LiteLoader 等加载器的安装和启动，Minecraft 1.20.1 的旧版 NeoForge 安装，在线账号认证和直连服务器启动。
-- **实例与模组管理。** 实例卸载、克隆和导出仍待接通。实例内安装、读取与管理已实现。Linux 模组切换和 Windows 模组路径展示修复待编译及实机验证。[实例模组管理报告](2026-11-29-instance-mod-management.md)
+- **实例与模组管理。** 实例卸载、克隆和导出仍待接通。实例内安装、读取与管理已实现。Windows 已编译验证（65 项测试通过），Linux 实机仍待验证。[实例模组管理报告](2026-11-29-instance-mod-management.md)
 - **维护功能。** 整合包页面入口、其他整合包格式、整合包可选文件选择、内容更新、存档备份与恢复，以及任务重启恢复。
+- 系统化的未实现接口清单见 [剩余工作与未实现接口清单](remaining-work.md)。
 
 ## 已验证
 
-- 49 项 Rust 单元测试通过，Linux 桌面调试构建与浏览器演示构建通过。
+- 65 项 Rust 单元测试通过（Windows + Rust 1.100.1 stable-msvc 本机通过），Linux 桌面调试构建与浏览器演示构建通过。
 - NeoForge 26.3.0.118 在临时目录完成实际安装并被实例扫描识别。用户在 Linux 实机验证 NeoForge 21.4.161 修复后的离线启动。
 - Modrinth 的 Sodium 搜索、版本查询及文件下载校验已验证。浏览器演示模式仍使用独立的演示数据。Fabric、Quilt 和 Forge 的临时目录安装与无显示启动结果见 [本次报告](2026-11-26-loader-install-and-launch.md)。
-- Modrinth 整合包导入新增四项 Rust 单元测试，累计 53 项通过。Fabulously Optimized 6.5.0 已在 Linux 临时目录完成实际安装并被扫描识别。游戏主菜单仍待实机验证。 [Modrinth 整合包安装报告](2026-11-26-modrinth-pack-install.md)
+- Modrinth 整合包导入新增四项 Rust 单元测试，累计 65 项通过。Fabulously Optimized 6.5.0 已在 Linux 临时目录完成实际安装并被扫描识别。游戏主菜单仍待实机验证。 [Modrinth 整合包安装报告](2026-11-26-modrinth-pack-install.md)
 
 ## 开发入口
 
