@@ -16,7 +16,7 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 ## 当前演示能力限制
 
-OptiFine、LiteLoader 等加载器的安装和启动、在线登录、直连服务器启动、部分系统交互、网络探测、备份恢复和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
+OptiFine、LiteLoader 等加载器的安装和启动、在线登录、直连服务器启动、服务器探测、存档备份恢复、实例卸载/克隆/导出、内容更新、部分系统交互和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
 
 任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
 
@@ -49,7 +49,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | `list_accounts` | — | `ResourceSnapshot<AccountInfo[]>` | 本机账号 |
 | `list_instances` | — | `ResourceSnapshot<InstanceCatalogInfo>` | 当前游戏根目录的本地实例与版本分组 |
 | `list_all_instances` | — | `InstanceCatalogInfo` | 扫描全部已登记游戏目录并合并返回本地实例 |
-| `list_instance_mods` | `instanceId` | `ResourceSnapshot<ModInfo[]>` | 指定实例模组 |
+| `list_instance_mods` | `instanceId` | `ResourceSnapshot<ModInfo[]>` | 扫描指定已登记本地实例的磁盘模组，允许查询未选中的实例 |
 | `list_servers` | — | `ResourceSnapshot<SavedServerInfo[]>` | 服务器收藏 |
 | `list_bookmarks` | — | `ResourceSnapshot<FavoriteInfo[]>` | 内容收藏 |
 | `select_instance` | `instanceId` | `SavedInfo` | 按稳定 ID 切换当前实例；不存在时返回 `NOT_FOUND` |
@@ -131,7 +131,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | --- | --- | --- | --- |
 | `search_content` | `category`, `query`, `game?`, `loader?` | `ContentSearchResult` | 桌面端默认查询 Modrinth 模组索引，每次最多 100 条，供页面分页 |
 | `list_content_versions` | `id`, `requestId?`, `game?`, `loader?` | `ResourceVersionsInfo` | 按项目 ID 查询对应来源，返回真实版本、文件名和十分钟有效的令牌 |
-| `queue_content_version` | `token`, `versionId`, `mode?`, `path?` | `SavedInfo` | `mode=local` 时下载到用户指定的现有目录，`entityIds` 包含任务 ID |
+| `queue_content_version` | `token`, `versionId`, `mode?`, `path?`, `instanceId?` | `SavedInfo` | `mode=local` 下载到指定现有目录，`mode=instance` 安装到 `instanceId` 指定的实例 `mods/`，`entityIds` 包含任务 ID |
 | `toggle_bookmark` | `id`, `name`, `description`, `kind` | `SavedInfo` | 收藏/取消收藏，推送 `state` |
 | `list_vanilla_versions` | — | `VanillaVersionInfo[]` | 桌面端从 Mojang 或 BMCLAPI 获取原版版本清单 |
 | `install_vanilla` | `minecraftVersion` | `SavedInfo` | 在当前游戏目录提交原版安装任务，以版本 ID 为实例名，`entityIds` 包含任务 ID |
@@ -148,7 +148,7 @@ NeoForge 安装复用原版安装与 Java 选择。安装器下载后校验官�
 
 Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列表只返回项目摘要。原版实例可以按游戏版本浏览。读取 `modrinth:` 项目的版本时，直接向 Modrinth 查询。启动时设置 `MCUG_MOD_INDEX=mcmod` 可切换到独立的 MC 百科目录模块。该模块只读取 Java 版目录首页，成功响应复用五分钟，失败响应复用一分钟。读取 `mcmod:` 项目的版本时，根据词条的来源链接选择平台，优先使用 Modrinth。词条提供 CurseForge 链接且配置了 `MCUG_CURSEFORGE_API_KEY` 时可通过 CurseForge 查文件。
 
-只有平台提供下载地址及 SHA-1 的 JAR 才会进入版本列表。选择版本后复用下载校验模块，校验通过才发布文件，同名冲突保留原文件。安装到实例需要目标实例 ID，当前入口支持下载到目录。浏览器演示模式继续使用独立数据。
+只有平台提供下载地址及 SHA-1 的 JAR 才会进入版本列表。实例模式要求显式传入 `instanceId`，后端校验目标实例并发布到其 `<gameDir>/mods`；`path` 仅对 `mode=local` 生效。未传入或无效 `instanceId` 返回 `VALIDATION_ERROR`，实例或版本不存在返回 `NOT_FOUND`，过期令牌返回 `PLAN_EXPIRED`，同名文件返回 `CONFLICT`，同目标的任务已排队或运行时返回 `BUSY`。任务先暂存并校验大小和 SHA-1，再发布到与启动共用的 `<gameDir>/mods`。发布时出现同名文件会让任务以 `CONFLICT` 失败。网络或文件失败通过任务状态报告 `NETWORK_ERROR` 或 `IO_ERROR`。提交结果的 `changed` 包含 `tasks` 和目标 `instanceMods`，成功任务的 `result.changed` 也包含目标 `instanceMods`。目录模式继续复用已有并通过校验的目标文件。
 
 ### 实例维护
 
@@ -161,10 +161,12 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | `check_updates` | `instanceId` | `ContentUpdatesInfo` | 检查内容更新 |
 | `preview_updates` | `checkId`, `projects?` | `ContentUpdatePreviewInfo` | 生成更新计划；演示后端返回 `UNSUPPORTED` |
 | `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；演示后端返回 `UNSUPPORTED` |
-| `toggle_mod` | `instanceId`, `modId`, `enabled` | `SavedInfo` | 按实例和模组 ID 启用/禁用，推送 `state` |
-| `delete_mod` | `instanceId`, `modId` | `SavedInfo` | 按实例和模组 ID 删除，推送 `state` |
+| `toggle_mod` | `instanceId`, `modId`, `enabled` | `SavedInfo` | 按扫描返回的模组 ID 在 `.jar` 与 `.jar.disabled` 之间重命名，返回刷新键和操作后 ID |
+| `delete_mod` | `instanceId`, `modId` | `SavedInfo` | 删除磁盘文件，返回刷新键和已删除的 ID |
 | `read_launch_options` | `instanceId`, `requestId?` | `LaunchOptionsInfo` | 读取实例启动设置 |
 | `save_launch_options` | `token`, `instanceId`, `displayName`, `settings`, `inherit?` | `SavedInfo` | 演示后端返回 `UNSUPPORTED`，不会改写全局设置 |
+
+查询和管理均要求实例已登记且版本目录存在。缺少 `mods/` 视为空列表，扫描时读取 JAR 元数据，无法读取时使用文件名。同一文件名的 ID 在重复扫描中保持稳定，重命名后的 ID 随 `SavedInfo.entityIds` 返回。重复设置当前启用状态成功。无效 ID 或不安全路径返回 `VALIDATION_ERROR`，实例或目标文件不存在返回 `NOT_FOUND`，切换目的文件已存在返回 `CONFLICT`，其他文件系统错误返回 `IO_ERROR`。成功的磁盘变更更新 `instanceMods` 修订号。读取刷新后的资源快照时重新扫描磁盘。
 
 ### 社区
 

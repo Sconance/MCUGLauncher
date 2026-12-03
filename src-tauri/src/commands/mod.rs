@@ -8,6 +8,7 @@ pub mod community;
 pub mod content;
 pub mod frontends;
 pub mod implementation;
+pub(crate) mod instance_mods;
 pub mod instances;
 pub mod kernel;
 pub mod launch;

@@ -112,8 +112,6 @@ const DEMO_UNSUPPORTED: &[&str] = &[
     "verify_key",
     "backup_saves",
     "restore_save",
-    "queue_content_version",
-    "install_loader",
     "apply_uninstall",
     "clone_instance",
     "export_instance",
@@ -195,6 +193,13 @@ mod tests {
         "use_frontend",
         "reload_frontend",
         "remove_frontend",
+        "open_frontend_switcher",
+        "close_frontend_switcher",
+        "get_escape_shortcut",
+        "set_escape_shortcut",
+        "trigger_escape_shortcut",
+        "confirm_frontend_boot",
+        "frontend_heartbeat",
     ];
 
     /// 从 `lib.rs` 的 `generate_handler![...]` 里抠出注册的命令名。
@@ -242,6 +247,6 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 66);
+        assert_eq!(METHODS.len(), 68);
     }
 }

@@ -2212,6 +2212,7 @@ dependencies = [
  "chrono",
  "dom_query 0.28.0",
  "flate2",
+ "libc",
  "md5",
  "regex",
  "reqwest",
@@ -2226,7 +2227,9 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "time",
+ "toml 0.8.2",
  "typify",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

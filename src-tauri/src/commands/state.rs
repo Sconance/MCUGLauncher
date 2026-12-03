@@ -5,6 +5,6 @@
 
 #[allow(unused_imports)]
 pub use super::implementation::{
-    get_overview, get_settings, list_accounts, list_bookmarks, list_instance_mods, list_instances,
-    list_servers, select_instance,
+    get_overview, get_settings, list_accounts, list_bookmarks, list_instances, list_servers,
+    select_instance,
 };
