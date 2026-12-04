@@ -81,7 +81,12 @@ impl From<Project> for ContentItem {
     }
 }
 
-fn push_unique_normalized(target: &mut Vec<String>, raw: &str, lowercase: bool, skip_vanilla: bool) {
+fn push_unique_normalized(
+    target: &mut Vec<String>,
+    raw: &str,
+    lowercase: bool,
+    skip_vanilla: bool,
+) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return;
@@ -107,7 +112,12 @@ fn search_url(query: &str, filters: &SearchFilters) -> Url {
         push_unique_normalized(&mut versions, v, false, false);
     }
     if !versions.is_empty() {
-        facets.push(versions.into_iter().map(|v| format!("versions:{v}")).collect());
+        facets.push(
+            versions
+                .into_iter()
+                .map(|v| format!("versions:{v}"))
+                .collect(),
+        );
     }
 
     let mut loaders = Vec::new();
@@ -115,7 +125,12 @@ fn search_url(query: &str, filters: &SearchFilters) -> Url {
         push_unique_normalized(&mut loaders, l, true, true);
     }
     if !loaders.is_empty() {
-        facets.push(loaders.into_iter().map(|l| format!("categories:{l}")).collect());
+        facets.push(
+            loaders
+                .into_iter()
+                .map(|l| format!("categories:{l}"))
+                .collect(),
+        );
     }
 
     let mut excluded_loaders = Vec::new();

@@ -71,7 +71,8 @@ impl LauncherConfig {
     }
 
     pub(crate) fn select_root(&mut self, root: String) {
-        self.game_roots.retain(|entry| Path::new(entry) != Path::new(&root));
+        self.game_roots
+            .retain(|entry| Path::new(entry) != Path::new(&root));
         self.game_roots.insert(0, root);
     }
 

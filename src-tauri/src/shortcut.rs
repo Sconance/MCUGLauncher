@@ -34,14 +34,13 @@ fn force_official(app: &AppHandle) {
         std::env::remove_var(frontend::FRONTEND_ENV);
     }
 
-    if let Some(backend) = app.try_state::<Backend>() {
-        if let Ok(mut data) = backend.data.lock() {
-            if data.state.config.frontend.is_some() {
-                data.state.config.frontend = None;
-                if let Err(error) = data.state.config.save(backend.config_dir()) {
-                    eprintln!("[mcugl] 清除前端选择失败：{error}");
-                }
-            }
+    if let Some(backend) = app.try_state::<Backend>()
+        && let Ok(mut data) = backend.data.lock()
+        && data.state.config.frontend.is_some()
+    {
+        data.state.config.frontend = None;
+        if let Err(error) = data.state.config.save(backend.config_dir()) {
+            eprintln!("[mcugl] 清除前端选择失败：{error}");
         }
     }
 

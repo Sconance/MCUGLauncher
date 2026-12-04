@@ -120,13 +120,15 @@ pub fn read_frontend_icon(
 }
 
 #[tauri::command]
-pub fn install_frontend(    backend: State<'_, Backend>,
+pub fn install_frontend(
+    backend: State<'_, Backend>,
     path: String,
 ) -> Result<FrontendSummary, ApiError> {
     if path.trim().is_empty() {
         return Err(api_error("VALIDATION_ERROR", "没有选择前端包。", false));
     }
-    let installed = frontends::install(backend.config_dir(), Path::new(&path)).map_err(map_error)?;
+    let installed =
+        frontends::install(backend.config_dir(), Path::new(&path)).map_err(map_error)?;
     let active = backend
         .data
         .lock()
@@ -183,12 +185,7 @@ pub fn reload_frontend(app: AppHandle, backend: State<'_, Backend>) -> Result<Sa
     })?;
     let label = next
         .as_ref()
-        .map(|frontend| {
-            format!(
-                "{} {}",
-                frontend.manifest.name, frontend.manifest.version
-            )
-        })
+        .map(|frontend| format!("{} {}", frontend.manifest.name, frontend.manifest.version))
         .unwrap_or_else(|| "官方前端包".to_string());
 
     let handle = app;

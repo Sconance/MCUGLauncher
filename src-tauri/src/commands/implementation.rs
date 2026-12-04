@@ -17,6 +17,7 @@ use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use crate::{
     DEVICE_OS,
     demo::{StateResource, avatar_for},
+    launch_options,
     launcher_config::LauncherConfig,
     local_instances,
     model::*,
@@ -123,7 +124,10 @@ pub fn list_all_instances(backend: State<'_, Backend>) -> Result<InstanceCatalog
         let catalog = local_instances::scan(path).map_err(|error| game_root_error(path, error))?;
         combined.items.extend(catalog.items);
         for group in catalog.version_groups {
-            groups.entry(group.label).or_default().extend(group.versions);
+            groups
+                .entry(group.label)
+                .or_default()
+                .extend(group.versions);
         }
     }
 
@@ -165,7 +169,8 @@ pub fn remove_game_root(
     let catalog = if active_root_removed {
         let next_root = config.root().to_owned();
         Some(if next_root.is_empty() {
-            local_instances::scan(Path::new("")).map_err(|error| game_root_error(Path::new(""), error))?
+            local_instances::scan(Path::new(""))
+                .map_err(|error| game_root_error(Path::new(""), error))?
         } else {
             select_game_root(&mut config, next_root)?
         })
@@ -181,10 +186,12 @@ pub fn remove_game_root(
         instance_id: None,
     }];
     if active_root_removed {
-        changed.extend(["instances", "overview", "instanceMods"].map(|kind| ResourceKeyInfo {
-            kind: kind.into(),
-            instance_id: None,
-        }));
+        changed.extend(
+            ["instances", "overview", "instanceMods"].map(|kind| ResourceKeyInfo {
+                kind: kind.into(),
+                instance_id: None,
+            }),
+        );
     }
     Ok(SavedInfo::changed("游戏目录已移除。", changed, vec![root]))
 }
@@ -483,7 +490,10 @@ pub fn cancel_login(auth_session_id: String) -> Result<LoginSessionInfo, ApiErro
 
 // ---------------------------------------------------------------- 设置
 
-fn select_game_root(config: &mut LauncherConfig, path: String) -> Result<InstanceCatalogInfo, ApiError> {
+fn select_game_root(
+    config: &mut LauncherConfig,
+    path: String,
+) -> Result<InstanceCatalogInfo, ApiError> {
     let root = Path::new(&path);
     let saved_root = config
         .game_roots
@@ -499,7 +509,9 @@ fn select_game_root(config: &mut LauncherConfig, path: String) -> Result<Instanc
                 "请输入一个已存在的游戏根目录绝对路径。",
             ));
         }
-        let canonical = root.canonicalize().map_err(|error| game_root_error(root, error))?;
+        let canonical = root
+            .canonicalize()
+            .map_err(|error| game_root_error(root, error))?;
         config
             .game_roots
             .iter()
@@ -534,32 +546,32 @@ pub fn save_settings(
     patch: AppSettingsPatch,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
-    if let Some(ram) = patch.ram {
-        if !(512..=65536).contains(&ram) {
-            return Err(ApiError::validation(
-                "设置校验失败。",
-                "ram",
-                "内存必须在 512–65536 MB 之间。",
-            ));
-        }
+    if let Some(ram) = patch.ram
+        && !(512..=65536).contains(&ram)
+    {
+        return Err(ApiError::validation(
+            "设置校验失败。",
+            "ram",
+            "内存必须在 512–65536 MB 之间。",
+        ));
     }
-    if let Some(width) = patch.width {
-        if !(640..=7680).contains(&width) {
-            return Err(ApiError::validation(
-                "设置校验失败。",
-                "width",
-                "窗口宽度必须在 640–7680 之间。",
-            ));
-        }
+    if let Some(width) = patch.width
+        && !(640..=7680).contains(&width)
+    {
+        return Err(ApiError::validation(
+            "设置校验失败。",
+            "width",
+            "窗口宽度必须在 640–7680 之间。",
+        ));
     }
-    if let Some(height) = patch.height {
-        if !(480..=4320).contains(&height) {
-            return Err(ApiError::validation(
-                "设置校验失败。",
-                "height",
-                "窗口高度必须在 480–4320 之间。",
-            ));
-        }
+    if let Some(height) = patch.height
+        && !(480..=4320).contains(&height)
+    {
+        return Err(ApiError::validation(
+            "设置校验失败。",
+            "height",
+            "窗口高度必须在 480–4320 之间。",
+        ));
     }
     let mut changed = vec![ResourceKeyInfo {
         kind: "settings".into(),
@@ -608,15 +620,18 @@ pub fn save_settings(
             });
         }
         let state = &mut data.state;
-        let account_id = patch.player.filter(|value| !value.is_empty()).and_then(|player| {
-            let account = state.accounts.iter_mut().find(|account| {
-                state.active_account_id.as_deref() == Some(account.id.as_str())
-                    && account.kind == "offline"
-                    && account.player != player
-            })?;
-            account.player = player;
-            Some(account.id.clone())
-        });
+        let account_id = patch
+            .player
+            .filter(|value| !value.is_empty())
+            .and_then(|player| {
+                let account = state.accounts.iter_mut().find(|account| {
+                    state.active_account_id.as_deref() == Some(account.id.as_str())
+                        && account.kind == "offline"
+                        && account.player != player
+                })?;
+                account.player = player;
+                Some(account.id.clone())
+            });
         if account_id.is_some() {
             data.touch(StateResource::Accounts);
         }
@@ -677,7 +692,11 @@ pub fn use_data_sources(
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
     if !matches!(mode.as_str(), "default" | "custom") {
-        return Err(ApiError::validation("切换数据源失败。", "mode", "未知的数据源模式。"));
+        return Err(ApiError::validation(
+            "切换数据源失败。",
+            "mode",
+            "未知的数据源模式。",
+        ));
     }
     {
         let mut data = backend.data.lock().unwrap();
@@ -898,7 +917,11 @@ pub(super) fn list_demo_content_versions(
         .map(|item| item.name.clone())
         .unwrap_or_else(|| id.clone());
     let target_game = game.as_deref().unwrap_or_default().trim();
-    let target_loader = loader.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
+    let target_loader = loader
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     let sample = [
         ("1.21.4", "fabric", "release"),
         ("1.21.4", "neoforge", "release"),
@@ -1087,25 +1110,22 @@ pub fn read_launch_options(
     request_id: Option<String>,
 ) -> LaunchOptionsInfo {
     let data = backend.data.lock().unwrap();
-    let config = &data.state.config;
+    let (settings, inherited) =
+        launch_options::resolve(backend.config_dir(), &instance_id, &data.state.config);
+    let display_name = data
+        .state
+        .instances
+        .iter()
+        .find(|instance| instance.id == instance_id && !instance.display_name.trim().is_empty())
+        .map(|instance| instance.display_name.clone())
+        .unwrap_or_else(|| instance_id.clone());
     LaunchOptionsInfo {
         request_id: request_id.unwrap_or_else(|| instance_id.clone()),
         token: format!("launch-{instance_id}"),
-        instance_id: instance_id.clone(),
-        display_name: instance_id,
-        inherited: false,
-        settings: LaunchSettings {
-            auto_memory: config.auto_memory,
-            full_screen: false,
-            ram_mb: config.ram as i64,
-            width: config.width as i64,
-            height: config.height as i64,
-            java: config.java.clone(),
-            jvm_arguments: String::new(),
-            window_title: "MCUG Launcher".into(),
-            server: String::new(),
-            auto_chinese: config.auto_chinese,
-        },
+        instance_id,
+        display_name,
+        inherited,
+        settings,
     }
 }
 
@@ -1113,15 +1133,79 @@ pub fn read_launch_options(
 #[tauri::command]
 #[allow(unused_variables)]
 pub fn save_launch_options(
-    app: AppHandle,
     backend: State<'_, Backend>,
     token: String,
-    #[allow(unused_variables)] instance_id: String,
-    #[allow(unused_variables)] display_name: String,
+    instance_id: String,
+    display_name: String,
     settings: LaunchSettings,
-    #[allow(unused_variables)] inherit: Option<bool>,
+    inherit: Option<bool>,
 ) -> Result<SavedInfo, ApiError> {
-    Err(ApiError::unsupported("save_launch_options"))
+    if instance_id.trim().is_empty() {
+        return Err(ApiError::validation(
+            "请选择实例。",
+            "instanceId",
+            "实例 ID 不能为空。",
+        ));
+    }
+    if token != format!("launch-{instance_id}") {
+        return Err(ApiError::validation(
+            "启动设置令牌无效。",
+            "token",
+            "请重新读取实例启动设置。",
+        ));
+    }
+    let data = backend.data.lock().unwrap();
+    if !data
+        .state
+        .instances
+        .iter()
+        .any(|instance| instance.id == instance_id && !instance.is_placeholder)
+    {
+        return Err(ApiError {
+            code: "NOT_FOUND".into(),
+            message: "实例不存在。".into(),
+            retryable: false,
+            field_errors: Default::default(),
+        });
+    }
+    let inherit = inherit.unwrap_or(false);
+    if !inherit {
+        for (field, value, min, max) in [
+            ("ramMb", settings.ram_mb, 512, 65536),
+            ("width", settings.width, 640, 7680),
+            ("height", settings.height, 480, 4320),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(ApiError::validation(
+                    "启动设置超出范围。",
+                    field,
+                    format!("请输入 {min} 到 {max} 之间的值。"),
+                ));
+            }
+        }
+        crate::core::game_launch::parse_jvm_arguments(&settings.jvm_arguments).map_err(
+            |error| ApiError::validation("JVM 参数无效。", "jvmArguments", error.to_string()),
+        )?;
+    }
+    launch_options::save(
+        backend.config_dir(),
+        instance_id.clone(),
+        (!inherit).then_some(settings),
+    )
+    .map_err(|error| ApiError {
+        code: "IO_ERROR".into(),
+        message: format!("无法保存实例启动设置：{error}"),
+        retryable: true,
+        field_errors: Default::default(),
+    })?;
+    Ok(SavedInfo::changed(
+        "实例启动设置已保存。",
+        vec![ResourceKeyInfo {
+            kind: "instanceLaunchSettings".into(),
+            instance_id: Some(instance_id.clone()),
+        }],
+        vec![instance_id],
+    ))
 }
 
 // ---------------------------------------------------------------- 社区
