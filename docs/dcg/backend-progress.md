@@ -11,7 +11,7 @@
 | 原版与加载器安装 | 从 Mojang 或 BMCLAPI 获取原版版本清单，下载并校验客户端、库和资源。从官方 Maven 获取 NeoForge 兼容版本，Forge 和 NeoForge 使用官方无界面安装器。Fabric 与 Quilt 使用官方 Meta API 的继承配置和 Maven 依赖。安装完成后刷新实例清单。 |
 | 离线启动与 Java | 原版、NeoForge、Forge、Fabric 和 Quilt 共用启动流程。带加载器的版本按 `inheritsFrom` 合并依赖和参数。已修复 NeoForge 21.4.161 加载原版与补丁客户端时的重复模块闪退。可扫描并选择本机 Java。Java 安装已实现为 Rust 函数，由调用方显式发起。 |
 | 模组搜索与下载 | 默认搜索 Modrinth，按需查询版本和文件。支持将校验过大小和 SHA-1 的 JAR 下载到指定目录或安装到显式指定的实例。MC 百科保留为可选来源，CurseForge 查询需要配置 API 密钥。 |
-| 磁盘模组管理 | 从启动使用的游戏目录扫描 JAR，读取元数据，支持启用、禁用和删除，返回实例模组刷新键。 |
+| 磁盘模组管理 | 从启动使用的游戏目录扫描 JAR，读取元数据，支持启用、禁用和删除，返回实例模组刷新键。扫描在全局状态锁外执行，模组修订号变化时重扫一次。 |
 | Modrinth 整合包 | Rust 端可预览并安装本地 `.mrpack`，通过压缩包清单下载所需文件，安装游戏和加载器后登记独立游戏目录。 |
 | 任务与游戏会话 | 已接入安装、下载和启动任务。支持查询进度和任务结果、按阶段取消及停止游戏。任务随桌面进程保存在内存中。游戏进程输出在配置目录下的 `game-logs/`。 |
 
@@ -25,8 +25,9 @@
 
 ## 已验证
 
-- Windows 严格 Clippy 无警告，格式检查及 72 项 Rust 测试通过。已配置 GitHub Actions，前端 job 仍受 SDK 方法表不同步阻塞。[CI 与本地验证报告](2026-12-02-ci-lint.md)
-- 本次在 Windows + Rust 1.100.1 stable-msvc 运行 72 项 Rust 单元测试，全部通过。此前 Linux 桌面调试构建与浏览器演示构建通过。
+- Windows 严格 Clippy 无警告、格式检查通过，并已配置 GitHub Actions（前端 job 仍受 SDK 方法表不同步阻塞）。[CI 与本地验证报告](2026-12-02-ci-lint.md)
+- 实例模组扫描锁范围修复已合入；Linux 实机和桌面端并发查询仍待验证。[扫描锁范围修复报告](2026-12-04-instance-mod-scan-lock.md)
+- 本次在 Windows + Rust 1.100.1 stable-msvc 运行 73 项 Rust 单元测试，全部通过。此前 Linux 桌面调试构建与浏览器演示构建通过。
 - NeoForge 26.3.0.118 在临时目录完成实际安装并被实例扫描识别。用户在 Linux 实机验证 NeoForge 21.4.161 修复后的离线启动。
 - Modrinth 的 Sodium 搜索、版本查询及文件下载校验已验证。浏览器演示模式仍使用独立的演示数据。Fabric、Quilt 和 Forge 的临时目录安装与无显示启动结果见 [本次报告](2026-11-26-loader-install-and-launch.md)。
 - Modrinth 整合包导入新增四项 Rust 单元测试，累计 65 项通过。Fabulously Optimized 6.5.0 已在 Linux 临时目录完成实际安装并被扫描识别。游戏主菜单仍待实机验证。 [Modrinth 整合包安装报告](2026-11-26-modrinth-pack-install.md)
