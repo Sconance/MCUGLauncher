@@ -165,6 +165,10 @@ pub fn report_https(status: Option<u16>, error: Option<&str>, started: Instant) 
 
 /// 探测 `http://` 地址：建立连接、发 `HEAD`、读状态行。
 pub fn probe_plain(target: &Target, timeout: Duration, started: Instant) -> ProbeReport {
+    // 总预算：一个地址最多用掉剩余时间。双栈主机名会解析出多个地址，
+    // 如果每个都单独给满额超时，最坏情况会翻倍。
+    let deadline = started + timeout;
+
     let addresses = match (target.host.as_str(), target.port).to_socket_addrs() {
         Ok(addresses) => addresses.collect::<Vec<_>>(),
         Err(error) => {
@@ -183,10 +187,21 @@ pub fn probe_plain(target: &Target, timeout: Duration, started: Instant) -> Prob
 
     let mut last = String::from("连接失败。");
     for address in addresses {
-        match TcpStream::connect_timeout(&address, timeout) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            last = "连接超时。".into();
+            break;
+        }
+        match TcpStream::connect_timeout(&address, remaining) {
             Ok(mut stream) => {
-                let _ = stream.set_read_timeout(Some(timeout));
-                let _ = stream.set_write_timeout(Some(timeout));
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let read_timeout = if remaining.is_zero() {
+                    timeout
+                } else {
+                    remaining
+                };
+                let _ = stream.set_read_timeout(Some(read_timeout));
+                let _ = stream.set_write_timeout(Some(read_timeout));
                 match request_head(&mut stream, target) {
                     Ok(status) => {
                         let ms = started.elapsed().as_millis() as i64;

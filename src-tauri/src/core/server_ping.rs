@@ -26,9 +26,13 @@ const NEXT_STATE_STATUS: i32 = 1;
 /// 协议版本号。status 查询不校验它，写当前值即可（1.21.1）。
 const PROTOCOL_VERSION: i32 = 767;
 
-/// 单个包的长度上限。真实 status 响应通常小于 32 KiB；
-/// 超过这个量级说明对端不是 MC 服务，直接放弃以免被灌爆内存。
-const MAX_PACKET_BYTES: usize = 1024 * 1024;
+/// 单个包的长度上限。
+///
+/// 真实 status 响应通常在 1–8 KiB（MOTD + 玩家样例 + 模组列表），
+/// 32 KiB 已经留了很大余量。超过这个量级说明对端不是 MC 服务，
+/// 直接放弃——否则一个恶意服务端可以让进程按它给的 `string_length`
+/// 一次分配上百 MB。
+const MAX_PACKET_BYTES: usize = 32 * 1024;
 
 /// 主机名的长度上限（协议里是 VarInt 前缀的字符串）。
 const MAX_HOST_BYTES: usize = 255;
@@ -115,12 +119,20 @@ pub fn split_address(address: &str) -> Result<(String, u16), String> {
 }
 
 fn parse_port(text: &str) -> Result<u16, String> {
-    text.parse::<u16>()
-        .map_err(|_| format!("端口 `{text}` 不是 1-65535 之间的数字。"))
+    // 端口 0 能被 `u16` 解析，但它不是一个可连接的目标端口，
+    // 而 `to_socket_addrs` 会把它当成"由系统分配"，行为与用户预期不符。
+    match text.parse::<u16>() {
+        Ok(0) | Err(_) => Err(format!("端口 `{text}` 不是 1-65535 之间的数字。")),
+        Ok(port) => Ok(port),
+    }
 }
 
 fn ping_host(host: &str, port: u16, timeout: Duration) -> PingReport {
     let started = Instant::now();
+    // 总预算：一个地址最多用掉剩余时间。双栈主机名会解析出多个地址，
+    // 如果每个都单独给满额超时，最坏情况会翻倍，而首页是并发查询多个服务器的。
+    let deadline = started + timeout;
+
     let addresses = match (host, port).to_socket_addrs() {
         Ok(addresses) => addresses.collect::<Vec<_>>(),
         Err(error) => return PingReport::offline(format!("无法解析主机名：{error}")),
@@ -131,10 +143,22 @@ fn ping_host(host: &str, port: u16, timeout: Duration) -> PingReport {
 
     let mut last_error = String::from("连接失败。");
     for address in addresses {
-        match TcpStream::connect_timeout(&address, timeout) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            last_error = "连接超时。".into();
+            break;
+        }
+        match TcpStream::connect_timeout(&address, remaining) {
             Ok(mut stream) => {
-                let _ = stream.set_read_timeout(Some(timeout));
-                let _ = stream.set_write_timeout(Some(timeout));
+                // 读/写也用剩余预算，避免连接很快但读包卡住。
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let read_timeout = if remaining.is_zero() {
+                    timeout
+                } else {
+                    remaining
+                };
+                let _ = stream.set_read_timeout(Some(read_timeout));
+                let _ = stream.set_write_timeout(Some(read_timeout));
                 match request_status(&mut stream, host, port) {
                     Ok(json) => {
                         let mut report = parse_status(&json);
@@ -350,6 +374,9 @@ mod tests {
         assert!(split_address("[::1").is_err());
         // 未加方括号的 IPv6 无法区分端口，必须拒绝而不是猜。
         assert!(split_address("::1:25565").is_err());
+        // 端口 0 能被 u16 解析，但不是可连接的目标端口。
+        assert!(split_address("host:0").is_err());
+        assert!(split_address("[::1]:0").is_err());
     }
 
     #[test]
@@ -478,5 +505,69 @@ mod tests {
         let report = ping(&address, Duration::from_millis(800)).unwrap();
         assert!(!report.online);
         assert!(!report.error.is_empty());
+    }
+
+    #[test]
+    fn refuses_an_oversized_status_string_before_allocating() {
+        // 恶意服务端声称有 1 GiB 的 status 字符串；必须在分配之前拒绝。
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = read_varint(&mut stream);
+                let _ = read_varint(&mut stream);
+                let _ = read_varint(&mut stream);
+                let host_len = read_varint(&mut stream).unwrap_or(0);
+                let mut host = vec![0u8; host_len.max(0) as usize];
+                let _ = stream.read_exact(&mut host);
+                let mut port = [0u8; 2];
+                let _ = stream.read_exact(&mut port);
+                let _ = read_varint(&mut stream);
+                let _ = read_varint(&mut stream);
+                let _ = read_varint(&mut stream);
+
+                let mut body = Vec::new();
+                write_varint(&mut body, 0x00);
+                // 1 GiB，远超 MAX_PACKET_BYTES。
+                write_varint(&mut body, 1024 * 1024 * 1024);
+                let mut packet = Vec::new();
+                write_varint(&mut packet, body.len() as i32);
+                packet.extend_from_slice(&body);
+                let _ = stream.write_all(&packet);
+                let _ = stream.flush();
+            }
+        });
+
+        let report = ping(&address, Duration::from_millis(800)).unwrap();
+        assert!(!report.online);
+        assert!(!report.error.is_empty());
+    }
+
+    /// 双栈主机名会解析出多个地址。每个地址不能各拿一份完整超时，
+    /// 否则总耗时翻倍——首页是并发 ping 多个服务器的。
+    #[test]
+    fn the_timeout_is_a_total_budget_not_a_per_address_budget() {
+        // localhost 通常同时解析出 127.0.0.1 与 ::1。
+        let addresses = ("localhost", 9u16)
+            .to_socket_addrs()
+            .map(|iter| iter.count());
+        let Ok(count) = addresses else {
+            return; // 环境没有 localhost 时跳过，不算失败。
+        };
+        if count < 2 {
+            return; // 单地址环境无法验证这一点。
+        }
+
+        let budget = Duration::from_millis(700);
+        let started = Instant::now();
+        let report = ping("localhost:9", budget).unwrap();
+        let elapsed = started.elapsed();
+
+        assert!(!report.online);
+        // 允许调度抖动，但不能接近 budget 的倍数。
+        assert!(
+            elapsed < budget * 2,
+            "耗时 {elapsed:?} 超过了单份预算 {budget:?} 的两倍（解析出 {count} 个地址）"
+        );
     }
 }

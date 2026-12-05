@@ -123,6 +123,16 @@ MOTD 做了聊天组件扁平化：`description` 既可能是字符串，也可�
 （前端 `<img>` 直接可用，不需要额外注册 URL scheme）。文件读不到时退回
 内置占位图，不把错误抛给界面。
 
+**边界：这个皮肤只影响启动器界面，不会注入游戏客户端。** 原版客户端在离线
+模式下固定使用 `Steve` / `Alex`，要让皮肤进游戏需要额外写资源包或启动器侧
+的皮肤注入（authlib-injector 或 `--uuid` 之外的方案）。本轮只做界面部分，
+把「选好皮肤、启动器里能看到」这条链路打通；真正进游戏是独立的一块工作。
+
+另外，`validate_skin_png` 只校验 PNG 签名与 IHDR 尺寸，不校验 IHDR 之后的
+chunk 结构（CRC、是否被截断）。被截断的 PNG 会通过校验，然后在 `data:` URL
+渲染时失败并退回占位图。要严格校验需要引入完整的 PNG 解码器，与
+`set_offline_skin` 的职责不匹配，因此留作已知限制。
+
 ## 顺带修掉的前端 bug
 
 `src/pages/discover/BookmarksSection.tsx` 的 `startInstall` 调用
@@ -137,17 +147,17 @@ MOTD 做了聊天组件扁平化：`description` 既可能是字符串，也可�
 ## 测试
 
 ```
-cargo test --lib   → 100 passed / 0 failed
+cargo test --lib   → 104 passed / 0 failed
 ```
 
-本轮新增 34 项：
+本轮新增 38 项：
 
 | 模块 | 数量 | 覆盖 |
 | --- | --- | --- |
-| `core::server_ping` | 11 | VarInt、地址、MOTD、status、端到端、失败路径 |
+| `core::server_ping` | 14 | VarInt、地址（含 IPv6 与端口 0）、MOTD、status、端到端、超大包长、超时总预算 |
 | `core::data_source_probe` | 15 | URL 解析、状态码、Host 头、端到端、失败路径 |
-| `core::game_launch` | 4 | 服务器地址解析、Quick Play 版本判定 |
-| `commands::implementation` | 4 | 皮肤 PNG 校验 |
+| `core::game_launch` | 5 | 服务器地址解析、Quick Play 版本判定（含加载器实例名） |
+| `commands::implementation` | 5 | 皮肤 PNG 校验（含荒谬高度不溢出） |
 | `commands::kernel` | 1 | 新接通的命令不再出现在 `DEMO_UNSUPPORTED` |
 
 前端 `pnpm run build`（含 `tsc`）通过。
@@ -159,5 +169,6 @@ cargo test --lib   → 100 passed / 0 failed
 - **真实服务器 ping 未联调**：只对本地假服务端与拒绝连接的端口做了验证。
   真实服务器（Paper / Fabric / 代理）的 MOTD 变体需要实机确认。
 - **HTTPS 数据源探测**只验证了代码路径，没有对真实 URL 跑过。
+- **离线皮肤不进游戏**：见第 7 节，只影响启动器界面。
 - `open_folder` 在无桌面环境（CI）下会失败，这是 `tauri-plugin-opener` 的
   行为，未做特殊处理。

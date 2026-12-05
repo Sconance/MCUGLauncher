@@ -96,15 +96,27 @@ impl ServerTarget {
     }
 
     /// 1.20（协议 763）起才有 Quick Play。
+    ///
+    /// 只接受**完整的**版本号（`1.20` / `1.21.1`）。带后缀的实例目录名
+    /// （`fabric-loader-0.15.11-1.21.1`、`1.21.1-forge-52.0.20`）一律返回
+    /// `false`，退回旧参数——猜错会让游戏因为未知参数直接退出，而退回旧参数
+    /// 最坏也只是没自动进服。
     pub fn supports_quick_play(game_version: &str) -> bool {
-        // 版本号形如 `1.21.1` / `1.20` / `1.7.10`；解析失败时保守返回 false。
-        let mut parts = game_version.split('.');
-        let major = parts.next().and_then(|part| part.parse::<u32>().ok());
-        let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
-        match (major, minor) {
-            (Some(1), Some(minor)) => minor >= 20,
-            _ => false,
+        let text = game_version.trim();
+        let mut parts = text.split('.');
+        let Some(major) = parts.next().and_then(|part| part.parse::<u32>().ok()) else {
+            return false;
+        };
+        let Some(minor) = parts.next().and_then(|part| part.parse::<u32>().ok()) else {
+            return false;
+        };
+        // 剩下的部分必须全是数字：`1.21.1` 合法，`1.21.1-forge-52` 不合法。
+        for part in parts {
+            if part.parse::<u32>().is_err() {
+                return false;
+            }
         }
+        major == 1 && minor >= 20
     }
 }
 
@@ -303,7 +315,7 @@ pub(crate) fn prepare_launch(
 
     // 直连服务器。放在所有版本参数之后：客户端只认最后一次出现的值。
     if let Some(server) = options.server {
-        if ServerTarget::supports_quick_play(&version.id) {
+        if ServerTarget::supports_quick_play(&version.game_version) {
             // Quick Play 会跳过主菜单直接进服。
             command.arg("--quickPlayMultiplayer");
             command.arg(format!("{}:{}", server.host, server.port));
@@ -615,5 +627,17 @@ mod tests {
         assert!(!ServerTarget::supports_quick_play(""));
         assert!(!ServerTarget::supports_quick_play("snapshot"));
         assert!(!ServerTarget::supports_quick_play("2.0"));
+    }
+
+    /// 加载器实例的目录名形如 `fabric-loader-0.15.11-1.21.1`，
+    /// 拿它去判断版本特性会一律失败。必须用继承链最底层的纯版本号。
+    #[test]
+    fn loader_instance_names_are_not_valid_game_versions() {
+        assert!(!ServerTarget::supports_quick_play("fabric-loader-0.15.11-1.21.1"));
+        assert!(!ServerTarget::supports_quick_play("neoforge-21.1.80"));
+        assert!(!ServerTarget::supports_quick_play("1.21.1-forge-52.0.20"));
+
+        // 同一个游戏版本，用纯版本号判断才正确。
+        assert!(ServerTarget::supports_quick_play("1.21.1"));
     }
 }

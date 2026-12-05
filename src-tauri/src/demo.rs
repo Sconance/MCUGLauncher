@@ -337,15 +337,17 @@ impl Data {
                 .as_deref()
                 .filter(|path| !path.is_empty())
             {
+                // 读不到文件时 `data_url_for_skin` 会退回内置占位图，
+                // 此时 `fallback` 必须是 true，否则界面会把占位图当成真实皮肤。
+                let image = data_url_for_skin(Path::new(path));
+                let fallback = image.starts_with('/');
                 return AvatarInfo {
-                    image: data_url_for_skin(Path::new(path)),
+                    image,
                     label: Path::new(path)
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "本地皮肤".into()),
-                    // 读不到文件时退回默认头像，但 `image` 已经指向文件，
-                    // 因此这里如实报告 false，让界面不要覆盖成占位图。
-                    fallback: false,
+                    fallback,
                     account: kind.into(),
                     player: player.into(),
                 };

@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -562,7 +562,9 @@ fn validate_skin_png(bytes: &[u8]) -> Result<(), ApiError> {
     if width < 64 || width > 1024 || width % 64 != 0 {
         return Err(invalid("皮肤宽度必须是 64 的整数倍（最大 1024）。"));
     }
-    if height != width && height * 2 != width {
+    // `height` 来自文件头，是完全不可信的值：直接写 `height * 2` 在 debug
+    // 构建下会因 u32 溢出 panic。用 checked_mul 把它变成一次普通比较。
+    if height != width && height.checked_mul(2) != Some(width) {
         return Err(invalid("皮肤高度必须是宽度本身或宽度的一半。"));
     }
     Ok(())
@@ -879,6 +881,8 @@ pub fn reset_window(
         let mut next = config;
         next.width = width;
         next.height = height;
+        // 前端没有 revision 可带：这是用户点按钮触发的单次写入。
+        // 在锁内读取当前 revision，保证读-改-写不会被别的写入插进来。
         let expected = data.revisions.settings;
         backend.save_config(&mut data, next, expected)?;
     }
@@ -928,25 +932,23 @@ pub fn open_folder(
 ) -> Result<SavedInfo, ApiError> {
     use tauri_plugin_opener::OpenerExt;
 
-    let (root, selected) = {
+    let (root, instance_dir) = {
         let data = backend.data.lock().unwrap();
-        (
-            data.state.config.root().to_owned(),
-            data.state.selected_instance_id.clone(),
-        )
+        let root = data.state.config.root().to_owned();
+        // 实例的 `id` 形如 `local:<绝对路径>`，直接取后半段，
+        // 不要自己拼 `root/versions/<name>`——`name` 是显示名，用户改过之后
+        // 就和目录名不一致了。`launch_game` 也是这么解析的。
+        let instance_dir = data
+            .state
+            .selected_instance_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("local:"))
+            .map(PathBuf::from);
+        (root, instance_dir)
     };
     let config_dir = backend.config_dir().to_path_buf();
 
-    // 实例目录：`<root>/versions/<实例名>`。实例名从实例清单里取，
-    // 拿不到就退回版本目录本身。
-    let instance_dir = {
-        let data = backend.data.lock().unwrap();
-        selected
-            .as_deref()
-            .and_then(|id| data.state.instances.iter().find(|item| item.id == id))
-            .map(|instance| Path::new(&root).join("versions").join(&instance.name))
-            .unwrap_or_else(|| Path::new(&root).join("versions").to_path_buf())
-    };
+    let instance_dir = instance_dir.unwrap_or_else(|| Path::new(&root).join("versions").to_path_buf());
 
     let path = match kind.as_str() {
         "mods" => instance_dir.join("mods"),
@@ -1040,6 +1042,10 @@ pub fn verify_key(
     let (result, saved) = {
         let mut data = backend.data.lock().unwrap();
         let config = data.state.config.clone();
+        // 这里的 `expected` 只是让 `save_config` 走同一条落盘路径；真正的并发
+        // 保护在命令签名之外——`verify_key` 是用户主动点按钮触发的单次写入，
+        // 前端没有 revision 可以带。因此在锁内读取当前 revision，
+        // 保证读-改-写整体在同一个临界区里完成，不会被别的写入插进来。
         let expected = data.revisions.settings;
 
         if role == "admin" {
@@ -1091,23 +1097,22 @@ pub fn verify_key(
     };
 
     if saved {
-        let (has_community, has_admin) = {
-            let data = backend.data.lock().unwrap();
-            (
-                data.state
-                    .config
-                    .community_key
-                    .as_deref()
-                    .is_some_and(|key| !key.is_empty()),
-                data.state
-                    .config
-                    .admin_key
-                    .as_deref()
-                    .is_some_and(|key| !key.is_empty()),
-            )
-        };
+        // 一次加锁完成「读配置 → 同步 has_* 标志 → 递增 revision」，
+        // 避免两次加锁之间被别的写入插进来导致标志与配置不一致。
         {
             let mut data = backend.data.lock().unwrap();
+            let has_community = data
+                .state
+                .config
+                .community_key
+                .as_deref()
+                .is_some_and(|key| !key.is_empty());
+            let has_admin = data
+                .state
+                .config
+                .admin_key
+                .as_deref()
+                .is_some_and(|key| !key.is_empty());
             data.state.has_community_key = has_community;
             data.state.has_admin_key = has_admin;
             data.touch(StateResource::Settings);
@@ -1585,5 +1590,14 @@ mod tests {
         // 64×48 不是合法的皮肤布局。
         assert!(validate_skin_png(&fake_png(64, 48)).is_err());
         assert!(validate_skin_png(&fake_png(64, 64 + 64)).is_err());
+    }
+
+    /// `height` 来自文件头，完全不可信。`height * 2` 在 debug 构建下会因
+    /// u32 溢出 panic，必须走 checked_mul。
+    #[test]
+    fn survives_an_absurd_height_without_overflowing() {
+        assert!(validate_skin_png(&fake_png(64, u32::MAX)).is_err());
+        assert!(validate_skin_png(&fake_png(64, u32::MAX / 2 + 1)).is_err());
+        assert!(validate_skin_png(&fake_png(64, 0)).is_err());
     }
 }
