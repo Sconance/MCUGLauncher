@@ -99,17 +99,10 @@ pub const METHODS: &[&str] = &[
 /// 演示后端里明确返回 `UNSUPPORTED` 的命令。真实内核接入后逐条删掉即可，
 /// `capabilities` 会随之自动变成 `true`。
 const DEMO_UNSUPPORTED: &[&str] = &[
-    "launch_to_server",
-    "ping_server",
     "start_login",
-    "set_offline_skin",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
-    "test_data_source",
-    "reset_window",
-    "open_folder",
-    "verify_key",
     "backup_saves",
     "restore_save",
     "apply_uninstall",
@@ -248,5 +241,29 @@ mod tests {
     #[test]
     fn manifest_only_lists_real_methods() {
         assert_eq!(METHODS.len(), 68);
+        // 20 项未实现 → 13 项：本轮接通了直连服务器启动、服务器探测、
+        // 数据源测试、窗口重置、目录打开、密钥校验与离线皮肤。
+        assert_eq!(DEMO_UNSUPPORTED.len(), 13);
+    }
+
+    /// 本轮接通的命令必须从 `DEMO_UNSUPPORTED` 里移除，否则前端会一直
+    /// 隐藏对应入口（`capabilities` 由这个列表推导）。
+    #[test]
+    fn newly_implemented_commands_report_as_supported() {
+        for method in [
+            "launch_to_server",
+            "ping_server",
+            "set_offline_skin",
+            "test_data_source",
+            "reset_window",
+            "open_folder",
+            "verify_key",
+        ] {
+            assert!(METHODS.contains(&method), "{method} 不在方法表中");
+            assert!(
+                !DEMO_UNSUPPORTED.contains(&method),
+                "{method} 已实现，但仍被标记为 UNSUPPORTED"
+            );
+        }
     }
 }

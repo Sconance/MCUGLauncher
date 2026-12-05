@@ -3,9 +3,6 @@
 //! 启动请求显式绑定 `instanceId` 与 `accountId`，返回值只表示请求已接受；
 //! 真实进程生命周期由游戏会话资源和准备任务资源报告。
 
-#[allow(unused_imports)]
-pub use super::implementation::launch_to_server;
-
 use std::{
     fs, io,
     path::PathBuf,
@@ -19,7 +16,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use super::implementation::generated_id;
 use crate::{
     core::{
-        game_launch::{LaunchLog, LaunchOptions, PlayerProfile, offline_profile, prepare_launch},
+        game_launch::{
+            LaunchLog, LaunchOptions, PlayerProfile, ServerTarget, offline_profile, prepare_launch,
+        },
         java_runtime::{scan_java_runtimes, select_java},
         launch_profile::VersionProfile,
     },
@@ -42,6 +41,8 @@ struct LaunchRequest {
     name: String,
     config: LauncherConfig,
     player: PlayerProfile,
+    /// 直连服务器；`None` 表示普通启动。
+    server: Option<ServerTarget>,
 }
 
 #[tauri::command]
@@ -70,6 +71,42 @@ pub fn launch_game(
     backend: State<'_, Backend>,
     instance_id: String,
     account_id: String,
+) -> Result<LaunchAcceptedInfo, ApiError> {
+    start_launch(app, backend, instance_id, account_id, None)
+}
+
+/// 使用指定实例直连服务器启动。
+///
+/// 与 `launch_game` 走同一条链路，只是额外把服务器地址交给客户端：
+/// 1.20+ 用 `--quickPlayMultiplayer` 直接进服，更早的版本退回 `--server`/`--port`。
+///
+/// 地址先做与 `ping_server` 相同的解析，保证"列表里能 ping 通的地址"一定能直连；
+/// 解析失败按 `VALIDATION_ERROR` 返回，而不是等到游戏启动后才炸。
+#[tauri::command]
+pub fn launch_to_server(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    instance_id: String,
+    account_id: String,
+    server_address: String,
+) -> Result<LaunchAcceptedInfo, ApiError> {
+    let server = ServerTarget::parse(&server_address).map_err(|message| {
+        ApiError::validation(message, "serverAddress", "服务器地址格式不正确。")
+    })?;
+    start_launch(app, backend, instance_id, account_id, Some(server))
+}
+
+/// `launch_game` 与 `launch_to_server` 共用的启动编排。
+///
+/// 只做一次：校验实例与账号、占用游戏会话、登记任务、起后台线程。
+/// 真正的准备工作（解析版本、选 Java、拼命令行）在 `run_game` 里，
+/// 这样命令本身能立刻返回「已接受」。
+fn start_launch(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    instance_id: String,
+    account_id: String,
+    server: Option<ServerTarget>,
 ) -> Result<LaunchAcceptedInfo, ApiError> {
     let mut data = backend.data.lock().unwrap();
     let instance = data
@@ -119,6 +156,7 @@ pub fn launch_game(
         name: instance.name.clone(),
         config: data.state.config.clone(),
         player,
+        server,
     };
     let now = timestamp();
     data.tasks.insert(
@@ -224,6 +262,7 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
                 ram_mb: request.config.ram.clamp(512, 65536) as u32,
                 width: request.config.width.clamp(640, 7680) as u32,
                 height: request.config.height.clamp(480, 4320) as u32,
+                server: request.server.as_ref(),
             },
         )
     })();

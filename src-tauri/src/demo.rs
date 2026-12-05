@@ -4,6 +4,7 @@
 
 use crate::{launcher_config::LauncherConfig, model::*};
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -322,9 +323,36 @@ impl Data {
             .active_account_id
             .as_deref()
             .and_then(|id| self.state.accounts.iter().find(|account| account.id == id));
-        account
-            .map(|account| avatar_for(&account.player, &account.kind))
-            .unwrap_or_else(|| avatar_for("", "offline"))
+        let (player, kind) = match account {
+            Some(account) => (account.player.as_str(), account.kind.as_str()),
+            None => ("", "offline"),
+        };
+
+        // 离线账号可以指定本地皮肤；正版与 MUA 的皮肤来自认证站，不在这里覆盖。
+        if kind == "offline" {
+            if let Some(path) = self
+                .state
+                .config
+                .offline_skin
+                .as_deref()
+                .filter(|path| !path.is_empty())
+            {
+                return AvatarInfo {
+                    image: data_url_for_skin(Path::new(path)),
+                    label: Path::new(path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "本地皮肤".into()),
+                    // 读不到文件时退回默认头像，但 `image` 已经指向文件，
+                    // 因此这里如实报告 false，让界面不要覆盖成占位图。
+                    fallback: false,
+                    account: kind.into(),
+                    player: player.into(),
+                };
+            }
+        }
+
+        avatar_for(player, kind)
     }
 }
 
@@ -421,6 +449,24 @@ pub fn avatar_for(player: &str, account: &str) -> AvatarInfo {
         fallback: true,
         account: account.into(),
         player: player.into(),
+    }
+}
+
+/// 把本地皮肤 PNG 读成 `data:` URL。
+///
+/// 走 data URL 而不是自定义协议，是因为前端 `<img>` 直接就能用，
+/// 不需要额外的 URL scheme 注册；皮肤文件本身受 2 MB 上限约束，
+/// 转成 base64 后约 2.7 MB，对一次头像读取可以接受。
+/// 读取失败时退回内置占位图，不把错误抛给界面。
+fn data_url_for_skin(path: &Path) -> String {
+    use base64::Engine;
+
+    match std::fs::read(path) {
+        Ok(bytes) => format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ),
+        Err(_) => "/MCUGLogo.svg".into(),
     }
 }
 

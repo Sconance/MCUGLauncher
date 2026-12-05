@@ -80,7 +80,7 @@
 `capabilities` 实际包含全部 66 个方法（示例只列三个）。
 
 - `backend`：`demo` 表示当前是演示数据；真实内核接入后改为对应标识。
-- `capabilities`：**逐个方法**的布尔值，`false` 表示该方法当前返回 `UNSUPPORTED`。演示后端有 20 个方法为 `false`，涉及直连服务器启动、服务器探测、在线登录、离线皮肤、存档备份与恢复、实例卸载/克隆/导出、内容更新、实例启动参数保存和部分系统交互。前端据此隐藏或禁用入口。`queue_content_version` 为 `true`，支持 `mode=local` 下载到指定目录和 `mode=instance` 安装到显式传入的 `instanceId` 实例。
+- `capabilities`：**逐个方法**的布尔值，`false` 表示该方法当前返回 `UNSUPPORTED`。演示后端有 13 个方法为 `false`，涉及在线登录、存档备份与恢复、实例卸载/克隆/导出、内容更新和实例启动参数保存。前端据此隐藏或禁用入口。`queue_content_version` 为 `true`，支持 `mode=local` 下载到指定目录和 `mode=instance` 安装到显式传入的 `instanceId` 实例。
 - `frontend`：当前挂载的第三方前端；加载官方打包前端时为 `null`。
 - `events`：v1 恒为空数组（见 3.4）。
 - `appVersion` 与界面显示的产品版本一致，不是 Cargo 清单的脚手架版本。

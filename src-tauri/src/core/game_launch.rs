@@ -72,6 +72,40 @@ pub struct LaunchOptions<'a> {
     pub ram_mb: u32,
     pub width: u32,
     pub height: u32,
+    /// 直连服务器地址（`host` 或 `host:port`）。`None` 表示普通启动。
+    ///
+    /// 1.20 起客户端支持 `--quickPlayMultiplayer`，会直接进入服务器；
+    /// 更早的版本只认 `--server` + `--port`，且只会预填服务器列表。
+    pub server: Option<&'a ServerTarget>,
+}
+
+/// 直连目标：主机与端口分开，因为旧版启动参数是两个独立开关。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerTarget {
+    pub host: String,
+    pub port: u16,
+}
+
+impl ServerTarget {
+    /// 从 `host` / `host:port` / `[::1]:port` 解析。
+    ///
+    /// 复用 `core::server_ping` 的地址解析，保证"能 ping 的地址就能直连"。
+    pub fn parse(address: &str) -> Result<Self, String> {
+        let (host, port) = crate::core::server_ping::split_address(address)?;
+        Ok(Self { host, port })
+    }
+
+    /// 1.20（协议 763）起才有 Quick Play。
+    pub fn supports_quick_play(game_version: &str) -> bool {
+        // 版本号形如 `1.21.1` / `1.20` / `1.7.10`；解析失败时保守返回 false。
+        let mut parts = game_version.split('.');
+        let major = parts.next().and_then(|part| part.parse::<u32>().ok());
+        let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
+        match (major, minor) {
+            (Some(1), Some(minor)) => minor >= 20,
+            _ => false,
+        }
+    }
 }
 
 pub struct PreparedLaunch {
@@ -264,6 +298,19 @@ pub(crate) fn prepare_launch(
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "版本缺少游戏启动参数。"))?;
         for arg in args.split_whitespace() {
             command.arg(replace_fields(arg, &fields)?);
+        }
+    }
+
+    // 直连服务器。放在所有版本参数之后：客户端只认最后一次出现的值。
+    if let Some(server) = options.server {
+        if ServerTarget::supports_quick_play(&version.id) {
+            // Quick Play 会跳过主菜单直接进服。
+            command.arg("--quickPlayMultiplayer");
+            command.arg(format!("{}:{}", server.host, server.port));
+        } else {
+            // 旧版本只有 --server / --port，效果是把地址预填进多人列表。
+            command.arg("--server").arg(&server.host);
+            command.arg("--port").arg(server.port.to_string());
         }
     }
     Ok(PreparedLaunch { command, natives })
@@ -525,5 +572,48 @@ mod tests {
             args[1],
             "-DignoreList=client-extra,neoforge-21.4.161.jar,1.21.4.jar"
         );
+    }
+
+    // ── 直连服务器 ────────────────────────────────────────────
+
+    #[test]
+    fn parses_server_targets_with_and_without_a_port() {
+        let target = ServerTarget::parse("play.mcug.cn:25565").unwrap();
+        assert_eq!(target.host, "play.mcug.cn");
+        assert_eq!(target.port, 25565);
+
+        let target = ServerTarget::parse("example.com").unwrap();
+        assert_eq!(target.host, "example.com");
+        assert_eq!(target.port, 25565);
+
+        let target = ServerTarget::parse("[::1]:25566").unwrap();
+        assert_eq!(target.host, "::1");
+        assert_eq!(target.port, 25566);
+    }
+
+    #[test]
+    fn rejects_malformed_server_targets() {
+        assert!(ServerTarget::parse("").is_err());
+        assert!(ServerTarget::parse("host:port").is_err());
+        assert!(ServerTarget::parse("host:99999").is_err());
+    }
+
+    #[test]
+    fn quick_play_requires_minecraft_1_20_or_newer() {
+        // 1.20 引入 Quick Play。
+        assert!(ServerTarget::supports_quick_play("1.20"));
+        assert!(ServerTarget::supports_quick_play("1.20.1"));
+        assert!(ServerTarget::supports_quick_play("1.21.1"));
+        assert!(ServerTarget::supports_quick_play("1.21"));
+
+        // 1.19 及更早只能用 --server / --port。
+        assert!(!ServerTarget::supports_quick_play("1.19.4"));
+        assert!(!ServerTarget::supports_quick_play("1.7.10"));
+        assert!(!ServerTarget::supports_quick_play("1.8.9"));
+
+        // 无法解析的版本号保守退回旧参数，不要猜。
+        assert!(!ServerTarget::supports_quick_play(""));
+        assert!(!ServerTarget::supports_quick_play("snapshot"));
+        assert!(!ServerTarget::supports_quick_play("2.0"));
     }
 }
