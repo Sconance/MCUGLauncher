@@ -948,7 +948,24 @@ pub fn open_folder(
     };
     let config_dir = backend.config_dir().to_path_buf();
 
-    let instance_dir = instance_dir.unwrap_or_else(|| Path::new(&root).join("versions").to_path_buf());
+    // 实例级目录（mods / saves / screenshots / version）必须有真实实例。
+    // 没有选中实例时不能退回 `root/versions`——那会让「打开存档文件夹」
+    // 指向 `root/versions/saves`，一个根本不存在的层级。
+    let instance_kind = matches!(kind.as_str(), "mods" | "saves" | "screenshots" | "version");
+    let Some(instance_dir) = instance_dir.or_else(|| {
+        if instance_kind {
+            None
+        } else {
+            Some(Path::new(&root).to_path_buf())
+        }
+    }) else {
+        return Err(ApiError {
+            code: "NOT_FOUND".into(),
+            message: "还没有选择实例，请先在启动页选择一个实例。".into(),
+            retryable: false,
+            field_errors: HashMap::new(),
+        });
+    };
 
     let path = match kind.as_str() {
         "mods" => instance_dir.join("mods"),
