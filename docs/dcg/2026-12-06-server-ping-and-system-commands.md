@@ -76,7 +76,15 @@ MOTD 做了聊天组件扁平化：`description` 既可能是字符串，也可�
 里本来就有，只是没有命令在用）。
 
 支持的 `kind`：`root` / `config` / `saves` / `screenshots` / `version` / `mods`，
-不认识的回退到游戏根目录，与旧 Avalonia 版一致。
+不认识的回退到游戏根目录。
+
+**目录归属容易搞错**：`mods` / `saves` / `screenshots` 都在**游戏根目录**下，
+不在实例目录里——`core::game_launch` 把 `game_directory` 设成 `options.root`，
+`core::instance_mods::game_dir` 也是从 `versions/<name>` 反推出 root。
+只有 `version` 是实例自己的目录。拼成 `instance/mods` 会指向一个永远为空的目录。
+
+实例路径从 `instance.id` 的 `local:` 前缀取绝对路径，不用 `name`——
+`name` 是显示名，用户改过之后就和目录名不一致了。
 
 **目录不存在时先创建再打开**：点"打开存档文件夹"在没有存档时也应该给出
 一个可用目录，而不是报错。游戏根目录为空（还没设置）时返回
@@ -84,14 +92,21 @@ MOTD 做了聊天组件扁平化：`description` 既可能是字符串，也可�
 
 ## 5. `reset_window`：恢复默认窗口尺寸
 
-把 `LauncherConfig::default()` 的 `1280×720` 写回配置并应用到主窗口。
-窗口不存在（已关闭）时静默跳过——尺寸已经存进配置，下次启动生效。
+**只动启动器窗口，不碰 `config.width/height`。** 这两个字段是**游戏**分辨率
+（`commands::launch` 把它们映射成 `resolution_width/height`），
+重置启动器窗口时改写它们会把用户的游戏分辨率一起改掉——这是审查阶段发现的
+真实缺陷，最初实现就是错的。
+
+启动器窗口的默认尺寸是 `lib.rs` 建窗时硬编码的 `1000×600`，这里与之保持一致。
 
 主窗口 label 形如 `main-<generation>-<index>`，因此按前缀匹配取第一个，
 而不是硬编码 `"main"`。为此把 `lib.rs` 的 `MAIN_LABEL` 从私有改成
 `pub(crate)`。
 
 应用尺寸前先 `unmaximize()`，否则 `set_size` 在最大化窗口上没有可见效果。
+
+前端文案写的是「1200 × 780」，与后端的 `1000 × 600` 不一致；文案不在本轮
+改动范围内，已在「未覆盖」里记下。
 
 ## 6. `verify_key`：社区 / 管理员密钥
 
@@ -147,16 +162,16 @@ chunk 结构（CRC、是否被截断）。被截断的 PNG 会通过校验，然
 ## 测试
 
 ```
-cargo test --lib   → 104 passed / 0 failed
+cargo test --lib   → 109 passed / 0 failed
 ```
 
-本轮新增 38 项：
+本轮新增 43 项：
 
 | 模块 | 数量 | 覆盖 |
 | --- | --- | --- |
-| `core::server_ping` | 14 | VarInt、地址（含 IPv6 与端口 0）、MOTD、status、端到端、超大包长、超时总预算 |
+| `core::server_ping` | 19 | VarInt（含 32 位溢出与超长）、地址（含 IPv6 与端口 0）、MOTD、status、非 status 载荷、端到端、超大包长、包体长度不符、超时总预算 |
 | `core::data_source_probe` | 15 | URL 解析、状态码、Host 头、端到端、失败路径 |
-| `core::game_launch` | 5 | 服务器地址解析、Quick Play 版本判定（含加载器实例名） |
+| `core::game_launch` | 6 | 服务器地址解析、Quick Play 版本判定（含加载器实例名）、IPv6 方括号 |
 | `commands::implementation` | 5 | 皮肤 PNG 校验（含荒谬高度不溢出） |
 | `commands::kernel` | 1 | 新接通的命令不再出现在 `DEMO_UNSUPPORTED` |
 
@@ -172,3 +187,12 @@ cargo test --lib   → 104 passed / 0 failed
 - **离线皮肤不进游戏**：见第 7 节，只影响启动器界面。
 - `open_folder` 在无桌面环境（CI）下会失败，这是 `tauri-plugin-opener` 的
   行为，未做特殊处理。
+- **前端文案与后端不一致**：`AppearanceSettings.tsx` 写「1200 × 780」，
+  后端默认是 `1000 × 600`（与 `lib.rs` 的 `inner_size` 一致）。文案修正不在
+  本轮范围内。
+- **`launcher://` 事件没有消费方**：前端靠窗口聚焦时的 `refreshState()`
+  同步，不监听任何 `launcher://` 事件。`EVENT_SETTINGS_CHANGED` /
+  `EVENT_AVATAR` 目前发出但无人消费，是为将来预留的。
+- **`read_avatar` 每次都重读并 base64 编码皮肤**：最坏 2 MB 磁盘读 + 2.7 MB
+  字符串序列化，且在持有全局 `data` 锁时执行。皮肤不常变，但 `refreshState`
+  会反复触发。属性能问题，未做缓存。

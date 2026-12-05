@@ -91,9 +91,17 @@ pub fn parse_url(url: &str) -> Result<Target, String> {
         };
         (host.to_string(), port)
     } else if let Some((host, port_text)) = authority.rsplit_once(':') {
+        // `host:80:90` 这种多冒号的非 IPv6 地址无法判断哪个是端口，
+        // 直接拒绝，与 `server_ping::split_address` 保持一致。
+        if host.contains(':') {
+            return Err("地址里有多个冒号，IPv6 需要用方括号括起来。".into());
+        }
         let port = port_text
             .parse::<u16>()
             .map_err(|_| format!("端口 `{port_text}` 不合法。"))?;
+        if port == 0 {
+            return Err("端口不能为 0。".into());
+        }
         (host.to_string(), port)
     } else {
         (authority.to_string(), default_port)
@@ -111,6 +119,16 @@ pub fn parse_url(url: &str) -> Result<Target, String> {
     let path = match path.split_once('#') {
         Some((head, _)) => head.to_string(),
         None => path,
+    };
+    // `http://host?x=1` 会得到 `?x=1`，直接拼进请求行会变成
+    // `HEAD ?x=1 HTTP/1.1`——非法请求行，服务器回 400，合法 URL 被判失败。
+    // 路径为空时补一个 `/`。
+    let path = if path.starts_with('?') {
+        format!("/{path}")
+    } else if path.is_empty() {
+        "/".to_string()
+    } else {
+        path
     };
     Ok(Target {
         secure,
@@ -329,7 +347,9 @@ mod tests {
     #[test]
     fn defaults_the_path_to_root() {
         assert_eq!(parse_url("https://example.com").unwrap().path, "/");
-        assert_eq!(parse_url("https://example.com?x=1").unwrap().path, "?x=1");
+        // 只有查询串时也要补上 `/`，否则请求行非法。
+        assert_eq!(parse_url("https://example.com?x=1").unwrap().path, "/?x=1");
+        assert_eq!(parse_url("http://host#frag").unwrap().path, "/");
     }
 
     #[test]
@@ -355,6 +375,10 @@ mod tests {
         assert!(parse_url("https://").is_err());
         assert!(parse_url("http://host:70000").is_err());
         assert!(parse_url("http://[::1").is_err());
+        // 多冒号的非 IPv6 地址无法判断端口，必须拒绝。
+        assert!(parse_url("http://host:80:90").is_err());
+        // 端口 0 不是可连接目标。
+        assert!(parse_url("http://host:0").is_err());
     }
 
     #[test]

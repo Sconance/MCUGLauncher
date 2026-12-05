@@ -315,13 +315,19 @@ pub(crate) fn prepare_launch(
 
     // 直连服务器。放在所有版本参数之后：客户端只认最后一次出现的值。
     if let Some(server) = options.server {
+        // IPv6 字面量必须带方括号，否则 `::1:25565` 无法解析。
+        let host = if server.host.contains(':') {
+            format!("[{}]", server.host)
+        } else {
+            server.host.clone()
+        };
         if ServerTarget::supports_quick_play(&version.game_version) {
             // Quick Play 会跳过主菜单直接进服。
             command.arg("--quickPlayMultiplayer");
-            command.arg(format!("{}:{}", server.host, server.port));
+            command.arg(format!("{host}:{}", server.port));
         } else {
             // 旧版本只有 --server / --port，效果是把地址预填进多人列表。
-            command.arg("--server").arg(&server.host);
+            command.arg("--server").arg(&host);
             command.arg("--port").arg(server.port.to_string());
         }
     }
@@ -639,5 +645,24 @@ mod tests {
 
         // 同一个游戏版本，用纯版本号判断才正确。
         assert!(ServerTarget::supports_quick_play("1.21.1"));
+    }
+
+    /// 拼给客户端的地址：IPv6 字面量必须带方括号，
+    /// 否则 `::1:25565` 无法解析。
+    #[test]
+    fn server_addresses_are_bracketed_for_ipv6() {
+        let v6 = ServerTarget::parse("[::1]:25565").unwrap();
+        assert_eq!(v6.host, "::1");
+        // 与 prepare_launch 里的拼接逻辑保持一致。
+        let host = if v6.host.contains(':') {
+            format!("[{}]", v6.host)
+        } else {
+            v6.host.clone()
+        };
+        assert_eq!(format!("{host}:{}", v6.port), "[::1]:25565");
+
+        // 普通主机名不加方括号。
+        let v4 = ServerTarget::parse("play.mcug.cn:25565").unwrap();
+        assert_eq!(v4.host, "play.mcug.cn");
     }
 }

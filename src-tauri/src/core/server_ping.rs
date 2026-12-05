@@ -216,14 +216,18 @@ fn request_status(stream: &mut TcpStream, host: &str, port: u16) -> io::Result<S
             "响应包长度异常。",
         ));
     }
-    let packet_id = read_varint(stream)?;
+
+    // 包体 = packetId(VarInt) + stringLength(VarInt) + string。
+    // 三段消耗的字节数必须正好等于 `length`，否则对端在撒谎。
+    let mut body = CountingReader::new(stream);
+    let packet_id = read_varint(&mut body)?;
     if packet_id != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "响应不是 status 包。",
         ));
     }
-    let string_length = read_varint(stream)?;
+    let string_length = read_varint(&mut body)?;
     if string_length < 0 || string_length as usize > MAX_PACKET_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -231,18 +235,59 @@ fn request_status(stream: &mut TcpStream, host: &str, port: u16) -> io::Result<S
         ));
     }
     let mut buffer = vec![0u8; string_length as usize];
-    stream.read_exact(&mut buffer)?;
+    body.read_exact(&mut buffer)?;
+    if body.consumed != length as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "status 包体长度不符：声明 {length} 字节，实际 {} 字节。",
+                body.consumed
+            ),
+        ));
+    }
     String::from_utf8(buffer)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "status 不是合法 UTF-8。"))
 }
 
+/// 记录已读字节数的 `Read` 包装，用于校验包体长度。
+struct CountingReader<'a> {
+    inner: &'a mut TcpStream,
+    consumed: usize,
+}
+
+impl<'a> CountingReader<'a> {
+    fn new(inner: &'a mut TcpStream) -> Self {
+        Self { inner, consumed: 0 }
+    }
+}
+
+impl std::io::Read for CountingReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.consumed += read;
+        Ok(read)
+    }
+}
+
 /// 把 status JSON 转成 `PingReport`。缺字段按 0 / 空串处理，
 /// 因为不同服务端（Paper、Fabric、代理）的字段完整度差别很大。
+///
+/// 但**顶层必须是对象，且至少含 `version` 或 `description` 之一**：
+/// 只要"能解析成 JSON"就报在线的话，`{}`、`null`、`123`、`[]` 都会显示成
+/// 「在线 · 0/0」，把一台不是 MC 的服务当成服务器。
 fn parse_status(json: &str) -> PingReport {
     let value: serde_json::Value = match serde_json::from_str(json) {
         Ok(value) => value,
         Err(error) => return PingReport::offline(format!("status 不是合法 JSON：{error}")),
     };
+    let Some(object) = value.as_object() else {
+        return PingReport::offline("status 不是 JSON 对象。");
+    };
+    if !object.contains_key("version") && !object.contains_key("description") {
+        return PingReport::offline(
+            "status 缺少 version 与 description，不像是 Minecraft 服务器。",
+        );
+    }
 
     let players = value
         .get("players")
@@ -305,11 +350,20 @@ fn write_varint(out: &mut Vec<u8>, mut value: i32) {
     }
 }
 
-fn read_varint(stream: &mut TcpStream) -> io::Result<i32> {
+fn read_varint(stream: &mut impl Read) -> io::Result<i32> {
     let mut result: u32 = 0;
     for index in 0..5 {
         let mut byte = [0u8; 1];
         stream.read_exact(&mut byte)?;
+        // 第 5 个字节只能携带低 4 位：协议里的 VarInt 是 32 位有符号数，
+        // 高位必须为 0。否则 `FF FF FF FF 7F` 这种畸形编码会被静默接受，
+        // 左移后高位被截断，解出一个看似合法其实错误的值。
+        if index == 4 && byte[0] & 0xF0 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "VarInt 超出 32 位范围。",
+            ));
+        }
         result |= ((byte[0] & 0x7F) as u32) << (7 * index);
         if byte[0] & 0x80 == 0 {
             return Ok(result as i32);
@@ -344,6 +398,35 @@ mod tests {
             let (mut received, _) = listener.accept().unwrap();
             assert_eq!(read_varint(&mut received).unwrap(), value);
         }
+    }
+
+    /// 第 5 个字节的高位必须为 0。`FF FF FF FF 7F` 是畸形编码，
+    /// 静默接受会解出一个看似合法其实错误的值。
+    #[test]
+    fn rejects_a_varint_that_overflows_32_bits() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(&[0xFF, 0xFF, 0xFF, 0xFF, 0x7F]).unwrap();
+        });
+        let (mut received, _) = listener.accept().unwrap();
+        assert!(read_varint(&mut received).is_err());
+    }
+
+    /// 6 个字节全是续位也必须拒绝。
+    #[test]
+    fn rejects_a_varint_longer_than_five_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream
+                .write_all(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])
+                .unwrap();
+        });
+        let (mut received, _) = listener.accept().unwrap();
+        assert!(read_varint(&mut received).is_err());
     }
 
     #[test]
@@ -427,6 +510,17 @@ mod tests {
         let report = parse_status("not json");
         assert!(!report.online);
         assert!(report.error.contains("JSON"));
+    }
+
+    /// 能解析成 JSON 不等于就是 MC 服务器。空对象、null、数字、数组
+    /// 都不该被当成「在线 · 0/0」。
+    #[test]
+    fn rejects_json_that_is_not_a_status_payload() {
+        for payload in ["{}", "null", "123", "[]", "\"text\"", r#"{"foo":1}"#] {
+            let report = parse_status(payload);
+            assert!(!report.online, "{payload} 不该被判为在线");
+            assert!(!report.error.is_empty());
+        }
     }
 
     /// 起一个只说 status 协议的假服务端，验证整条握手链路。
@@ -541,6 +635,51 @@ mod tests {
         let report = ping(&address, Duration::from_millis(800)).unwrap();
         assert!(!report.online);
         assert!(!report.error.is_empty());
+    }
+
+    /// 包体长度声明必须与实际内容一致，否则对端在撒谎。
+    #[test]
+    fn rejects_a_status_packet_whose_length_disagrees_with_its_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            // 吞掉握手与请求
+            let _ = read_varint(&mut stream);
+            let _ = read_varint(&mut stream);
+            let _ = read_varint(&mut stream);
+            let host_len = read_varint(&mut stream).unwrap_or(0);
+            let mut host = vec![0u8; host_len.max(0) as usize];
+            let _ = stream.read_exact(&mut host);
+            let mut port = [0u8; 2];
+            let _ = stream.read_exact(&mut port);
+            let _ = read_varint(&mut stream);
+            let _ = read_varint(&mut stream);
+            let _ = read_varint(&mut stream);
+
+            let json = r#"{"description":"x"}"#;
+            let mut body = Vec::new();
+            write_varint(&mut body, 0x00);
+            write_varint(&mut body, json.len() as i32);
+            body.extend_from_slice(json.as_bytes());
+
+            let mut packet = Vec::new();
+            // 故意多声明 10 个字节。
+            write_varint(&mut packet, body.len() as i32 + 10);
+            packet.extend_from_slice(&body);
+            let _ = stream.write_all(&packet);
+            let _ = stream.flush();
+        });
+
+        let report = ping(&address, Duration::from_millis(800)).unwrap();
+        assert!(!report.online);
+        assert!(
+            report.error.contains("长度") || report.error.contains("不是"),
+            "意外的错误信息：{}",
+            report.error
+        );
     }
 
     /// 双栈主机名会解析出多个地址。每个地址不能各拿一份完整超时，

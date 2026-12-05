@@ -26,8 +26,11 @@ use crate::{
 pub const EVENT_TASKS: &str = "launcher://tasks";
 pub const EVENT_COMMUNITY: &str = "launcher://community";
 pub const EVENT_AVATAR: &str = "launcher://avatar";
-/// 设置资源发生变化时推送。前端只需据此重新调用 `get_settings`，
-/// 不依赖事件本身携带完整状态。
+/// 设置资源发生变化时推送。
+///
+/// **当前前端没有监听任何 `launcher://` 事件**：它靠窗口聚焦时的
+/// `refreshState()` 同步（`src/state/launcher.tsx`）。这些 emit 是为将来的
+/// 事件驱动刷新预留的，目前发出但无人消费——不要据此假设界面会自动更新。
 pub const EVENT_SETTINGS_CHANGED: &str = "launcher://settings";
 
 fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
@@ -350,21 +353,33 @@ pub fn delete_server(
 /// 列表需要显示"离线 + 原因"，所以网络层失败会落到 `ServerPingInfo::online = false`；
 /// 只有地址写法不合法（空主机名、端口越界、IPv6 缺方括号）才返回 `VALIDATION_ERROR`。
 ///
-/// 会阻塞到超时（默认 8 秒），前端在首页并发查询多个服务器时各自独立。
+/// 会阻塞到超时（默认 8 秒），因此走 `spawn_blocking`：首页会并发查询多个
+/// 服务器，同步命令会把 Tauri 的 IPC 线程串行占住。
 #[tauri::command]
-pub fn ping_server(address: String) -> Result<ServerPingInfo, ApiError> {
-    let report = crate::core::server_ping::ping_default(&address)
-        .map_err(|message| ApiError::validation(message, "address", "服务器地址格式不正确。"))?;
-    Ok(ServerPingInfo {
-        id: address,
-        online: report.online,
-        players: report.players,
-        max: report.max,
-        ping: report.ping,
-        motd: report.motd,
-        version: report.version,
-        error: report.error,
+pub async fn ping_server(address: String) -> Result<ServerPingInfo, ApiError> {
+    let query = address.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = crate::core::server_ping::ping_default(&query).map_err(|message| {
+            ApiError::validation(message, "address", "服务器地址格式不正确。")
+        })?;
+        Ok(ServerPingInfo {
+            id: query,
+            online: report.online,
+            players: report.players,
+            max: report.max,
+            ping: report.ping,
+            motd: report.motd,
+            version: report.version,
+            error: report.error,
+        })
     })
+    .await
+    .map_err(|error| ApiError {
+        code: "INTERNAL_ERROR".into(),
+        message: format!("服务器探测失败：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?
 }
 
 // ---------------------------------------------------------------- 账号
@@ -513,12 +528,25 @@ pub fn set_offline_skin(
         field_errors: HashMap::new(),
     })?;
     let destination = directory.join("offline-skin.png");
-    std::fs::write(&destination, &bytes).map_err(|error| ApiError {
+
+    // 先落盘到临时文件、再 rename 覆盖：`fs::write` 直接覆盖会在中途失败时
+    // 留下半个文件，把上一张皮肤毁掉。`rename` 在同一分区上是原子的。
+    let staging = directory.join(format!("offline-skin-{}.png.tmp", std::process::id()));
+    std::fs::write(&staging, &bytes).map_err(|error| ApiError {
         code: "IO_ERROR".into(),
         message: format!("无法保存皮肤：{error}"),
         retryable: true,
         field_errors: HashMap::new(),
     })?;
+    if let Err(error) = std::fs::rename(&staging, &destination) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法保存皮肤：{error}"),
+            retryable: true,
+            field_errors: HashMap::new(),
+        });
+    }
 
     let avatar = {
         let mut data = backend.data.lock().unwrap();
@@ -823,37 +851,55 @@ pub fn use_data_sources(
 /// 设置页把它显示成「失败 · 原因 · 耗时」。只有地址写法不合法才返回
 /// `VALIDATION_ERROR`。
 #[tauri::command]
-pub fn test_data_source(name: String, url: String) -> Result<TestResultInfo, ApiError> {
+pub async fn test_data_source(name: String, url: String) -> Result<TestResultInfo, ApiError> {
     use crate::core::data_source_probe;
-    use std::time::Instant;
 
+    // 地址解析不触网，先同步校验，格式错就不用起线程。
     let target = data_source_probe::parse_url(&url)
         .map_err(|message| ApiError::validation(message, "url", "数据源地址格式不正确。"))?;
 
-    let started = Instant::now();
-    let report = if target.secure {
-        // https 需要 TLS，交给已有的 reqwest 客户端；只取状态码，不读正文。
-        let client = reqwest::blocking::Client::builder()
-            .timeout(data_source_probe::DEFAULT_TIMEOUT)
-            .user_agent(concat!("MCUGLauncher/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| ApiError {
-                code: "NETWORK_ERROR".into(),
-                message: format!("无法创建网络客户端：{error}"),
-                retryable: true,
-                field_errors: HashMap::new(),
-            })?;
-        match client.head(&url).send() {
-            Ok(response) => data_source_probe::report_https(
-                Some(response.status().as_u16()),
-                None,
-                started,
-            ),
-            Err(error) => data_source_probe::report_https(None, Some(&error.to_string()), started),
+    // 探测最长 10 秒，且 https 分支会构造 `reqwest::blocking::Client`——
+    // 它不能在 Tokio 运行时线程上创建/阻塞，必须放进 `spawn_blocking`。
+    let probe_url = url.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        use std::time::Instant;
+        let started = Instant::now();
+        if target.secure {
+            let client = match reqwest::blocking::Client::builder()
+                .timeout(data_source_probe::DEFAULT_TIMEOUT)
+                .user_agent(concat!("MCUGLauncher/", env!("CARGO_PKG_VERSION")))
+                .build()
+            {
+                Ok(client) => client,
+                Err(error) => {
+                    return data_source_probe::report_https(
+                        None,
+                        Some(&format!("无法创建网络客户端：{error}")),
+                        started,
+                    );
+                }
+            };
+            match client.head(&probe_url).send() {
+                Ok(response) => data_source_probe::report_https(
+                    Some(response.status().as_u16()),
+                    None,
+                    started,
+                ),
+                Err(error) => {
+                    data_source_probe::report_https(None, Some(&error.to_string()), started)
+                }
+            }
+        } else {
+            data_source_probe::probe_plain(&target, data_source_probe::DEFAULT_TIMEOUT, started)
         }
-    } else {
-        data_source_probe::probe_plain(&target, data_source_probe::DEFAULT_TIMEOUT, started)
-    };
+    })
+    .await
+    .map_err(|error| ApiError {
+        code: "INTERNAL_ERROR".into(),
+        message: format!("数据源探测失败：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?;
 
     Ok(TestResultInfo {
         name,
@@ -865,37 +911,26 @@ pub fn test_data_source(name: String, url: String) -> Result<TestResultInfo, Api
 }
 
 /// 恢复默认窗口尺寸。
+///
+/// **只动启动器窗口，不碰 `config.width/height`。** 那两个字段是**游戏**分辨率
+/// （`commands::launch` 把它们映射成 `resolution_width/height`），
+/// 重置启动器窗口时改写它们会把用户的游戏分辨率一起改掉。
+///
+/// 启动器窗口的默认尺寸是 `lib.rs` 建窗时硬编码的，这里与之保持一致。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn reset_window(
-    app: AppHandle,
-    backend: State<'_, Backend>,
-) -> Result<SavedInfo, ApiError> {
-    use crate::launcher_config::LauncherConfig;
-
-    let defaults = LauncherConfig::default();
-    let (width, height) = (defaults.width, defaults.height);
-    {
-        let mut data = backend.data.lock().unwrap();
-        let config = data.state.config.clone();
-        let mut next = config;
-        next.width = width;
-        next.height = height;
-        // 前端没有 revision 可带：这是用户点按钮触发的单次写入。
-        // 在锁内读取当前 revision，保证读-改-写不会被别的写入插进来。
-        let expected = data.revisions.settings;
-        backend.save_config(&mut data, next, expected)?;
-    }
-    apply_window_size(&app, width, height);
+pub fn reset_window(app: AppHandle) -> Result<SavedInfo, ApiError> {
+    apply_window_size(&app, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
     Ok(SavedInfo::changed(
-        &format!("窗口尺寸已恢复默认（{width}×{height}）。"),
-        vec![ResourceKeyInfo {
-            kind: "settings".into(),
-            instance_id: None,
-        }],
+        &format!("窗口尺寸已恢复默认（{DEFAULT_WINDOW_WIDTH}×{DEFAULT_WINDOW_HEIGHT}）。"),
+        Vec::new(),
         Vec::new(),
     ))
 }
+
+/// 启动器主窗口的默认尺寸，与 `lib.rs` 建窗时的 `inner_size` 保持一致。
+const DEFAULT_WINDOW_WIDTH: i32 = 1000;
+
+const DEFAULT_WINDOW_HEIGHT: i32 = 600;
 
 /// 把尺寸写回主窗口。窗口不存在（例如已关闭）时静默跳过——
 /// 尺寸已经存进配置，下次启动会生效。
@@ -948,12 +983,14 @@ pub fn open_folder(
     };
     let config_dir = backend.config_dir().to_path_buf();
 
-    // 实例级目录（mods / saves / screenshots / version）必须有真实实例。
-    // 没有选中实例时不能退回 `root/versions`——那会让「打开存档文件夹」
-    // 指向 `root/versions/saves`，一个根本不存在的层级。
-    let instance_kind = matches!(kind.as_str(), "mods" | "saves" | "screenshots" | "version");
+    // 实例级目录只有 `version` 需要真实实例。`mods` / `saves` / `screenshots`
+    // 都在**游戏根目录**下，不在实例目录里——`core::game_launch` 把
+    // `game_directory` 设成 `options.root`，`core::instance_mods::game_dir`
+    // 也是从 `versions/<name>` 反推出 root。拼成 `instance/mods` 会指向一个
+    // 永远为空的目录。
+    let needs_instance = kind == "version";
     let Some(instance_dir) = instance_dir.or_else(|| {
-        if instance_kind {
+        if needs_instance {
             None
         } else {
             Some(Path::new(&root).to_path_buf())
@@ -968,11 +1005,13 @@ pub fn open_folder(
     };
 
     let path = match kind.as_str() {
-        "mods" => instance_dir.join("mods"),
-        "saves" => instance_dir.join("saves"),
-        "screenshots" => instance_dir.join("screenshots"),
-        "version" => instance_dir.clone(),
-        "config" => config_dir.clone(),
+        // 这三个是游戏根目录下的共享目录。
+        "mods" => Path::new(&root).join("mods"),
+        "saves" => Path::new(&root).join("saves"),
+        "screenshots" => Path::new(&root).join("screenshots"),
+        // 版本目录才是实例自己的。
+        "version" => instance_dir,
+        "config" => config_dir,
         _ => Path::new(&root).to_path_buf(),
     };
 
@@ -1053,6 +1092,15 @@ pub fn verify_key(
             role,
             ok: false,
             message: "密钥格式不正确，请向群管理员确认。".into(),
+        });
+    }
+    // 只接受两个已知角色。之前用 `if role == "admin" { … } else { … }`，
+    // 于是 "Admin"、"adm"、"" 都会静默写进 community_key 并报成功。
+    if !matches!(role.as_str(), "admin" | "community") {
+        return Ok(KeyResultInfo {
+            role,
+            ok: false,
+            message: "未知的密钥类型。".into(),
         });
     }
 
