@@ -1004,6 +1004,19 @@ pub fn open_folder(
         });
     };
 
+    // 游戏根目录为空时必须在拼接之前拦住。
+    // `Path::new("").join("mods")` 得到的是相对路径 `"mods"`（不是空串），
+    // 于是下面的 `create_dir_all` 会在**进程当前工作目录**下建出 `mods` /
+    // `saves`，把文件系统搞乱。所以这里判的是 `root`，不是拼出来的 `path`。
+    if root.trim().is_empty() && matches!(kind.as_str(), "root" | "mods" | "saves" | "screenshots") {
+        return Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: "还没有设置游戏目录，请先在设置里选择。".into(),
+            retryable: false,
+            field_errors: HashMap::new(),
+        });
+    }
+
     let path = match kind.as_str() {
         // 这三个是游戏根目录下的共享目录。
         "mods" => Path::new(&root).join("mods"),
@@ -1015,10 +1028,14 @@ pub fn open_folder(
         _ => Path::new(&root).to_path_buf(),
     };
 
-    if path.as_os_str().is_empty() {
+    // 兜底：任何情况下都不要拿相对路径去 create_dir_all。
+    if !path.is_absolute() {
         return Err(ApiError {
             code: "VALIDATION_ERROR".into(),
-            message: "还没有设置游戏目录，请先在设置里选择。".into(),
+            message: format!(
+                "目标目录不是绝对路径（{}），请先在设置里选择游戏目录。",
+                path.display()
+            ),
             retryable: false,
             field_errors: HashMap::new(),
         });
@@ -1616,6 +1633,29 @@ pub fn save_recommendations(
 #[cfg(test)]
 mod tests {
     use super::validate_skin_png;
+    use std::path::Path;
+
+    /// 游戏根目录为空时，`Path::new("").join("mods")` 得到的是**相对路径**
+    /// `"mods"` 而不是空串，`is_empty()` 返回 false。如果只判拼接结果的
+    /// 空串，`create_dir_all` 就会在进程当前工作目录下建出 `mods`。
+    /// 因此必须判 `root` 本身，并且对结果再加一道绝对路径兜底。
+    #[test]
+    fn joining_an_empty_root_yields_a_relative_path() {
+        let joined = Path::new("").join("mods");
+        assert_eq!(joined, Path::new("mods"));
+        assert!(!joined.as_os_str().is_empty(), "拼接结果不是空串");
+        assert!(!joined.is_absolute(), "但它是相对路径——必须被拦住");
+    }
+
+    /// 正常配置下三个共享目录都是绝对路径，能通过兜底检查。
+    #[test]
+    fn shared_directories_are_absolute_when_root_is_set() {
+        let root = if cfg!(windows) { r"C:\games\.minecraft" } else { "/games/.minecraft" };
+        for name in ["mods", "saves", "screenshots"] {
+            let path = Path::new(root).join(name);
+            assert!(path.is_absolute(), "{} 应当是绝对路径", path.display());
+        }
+    }
 
     /// 造一个只有 PNG 签名与 IHDR 的字节串，足够过尺寸校验。
     fn fake_png(width: u32, height: u32) -> Vec<u8> {
