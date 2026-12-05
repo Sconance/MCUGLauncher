@@ -154,7 +154,7 @@ npm run tauri dev
 - 参考实现：`mcugl-buildtool` 的 `vite-react` 模板，`src/actions.ts` 即全量清单，页面顶部显示覆盖率与缺失方法；
 - 打包期强制：`scripts/pack.mjs` 读取随包的 `kernel-methods.json`，扫描前端目录里的文本文件，缺方法时拒绝出包并列出缺项；原型预览可加 `--allow-incomplete`（或 `MCUGL_PACK_ALLOW_INCOMPLETE=1`），产物会带警告；
 - `simple`、`vanilla` 是有意不完整的布局起点，发布前需自行补全（原型阶段用 `--allow-incomplete`）；`vite-react-simple` 的「命令」页可直接调用全部 66 个方法，因此默认可通过覆盖检查；
-- 演示后端对 20 个方法返回 `UNSUPPORTED`，前端要展示错误而不是隐藏入口。
+- 演示后端对 13 个方法返回 `UNSUPPORTED`，前端要展示错误而不是隐藏入口。
 
 ## 7. 安全模型（当前阶段）
 

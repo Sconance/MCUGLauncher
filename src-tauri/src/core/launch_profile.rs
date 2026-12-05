@@ -63,6 +63,11 @@ pub(super) enum ArgumentValue {
 pub(crate) struct VersionProfile {
     pub(super) id: String,
     pub(super) kind: String,
+    /// 继承链最底层的版本 ID，也就是纯 Minecraft 版本号（`1.21.1`）。
+    ///
+    /// `id` 是实例目录名，加载器实例形如 `fabric-loader-0.15.11-1.21.1`，
+    /// 不能用来判断游戏版本特性（例如 Quick Play 需要 1.20+）。
+    pub(super) game_version: String,
     pub(super) main_class: String,
     pub(super) jar: String,
     pub(super) inherits: bool,
@@ -126,6 +131,8 @@ impl VersionProfile {
 
     fn new(base_dir: String, metadata: ProfileMetadata) -> Self {
         Self {
+            // 链底那一层的 ID 就是纯版本号；加载器的实例名在最外层，不能用。
+            game_version: metadata.id.clone(),
             id: metadata.id,
             kind: metadata.kind.unwrap_or_else(|| "release".into()),
             main_class: metadata.main_class.unwrap_or_default(),

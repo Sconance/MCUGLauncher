@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -26,6 +26,12 @@ use crate::{
 pub const EVENT_TASKS: &str = "launcher://tasks";
 pub const EVENT_COMMUNITY: &str = "launcher://community";
 pub const EVENT_AVATAR: &str = "launcher://avatar";
+/// 设置资源发生变化时推送。
+///
+/// **当前前端没有监听任何 `launcher://` 事件**：它靠窗口聚焦时的
+/// `refreshState()` 同步（`src/state/launcher.tsx`）。这些 emit 是为将来的
+/// 事件驱动刷新预留的，目前发出但无人消费——不要据此假设界面会自动更新。
+pub const EVENT_SETTINGS_CHANGED: &str = "launcher://settings";
 
 fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
     let _ = app.emit(event, payload);
@@ -245,16 +251,7 @@ pub fn select_instance(
 
 // ---------------------------------------------------------------- 启动
 
-/// 使用指定实例直连服务器启动。
-#[tauri::command]
-#[allow(unused_variables)]
-pub fn launch_to_server(
-    instance_id: String,
-    account_id: String,
-    server_address: String,
-) -> Result<LaunchAcceptedInfo, ApiError> {
-    Err(ApiError::unsupported("launch_to_server"))
-}
+// `launch_to_server` 已移到 `commands::launch`，与 `launch_game` 共用启动编排。
 
 // ---------------------------------------------------------------- 服务器
 
@@ -351,10 +348,38 @@ pub fn delete_server(
 }
 
 /// 查询服务器在线状态与延迟。
+///
+/// 走 `core::server_ping` 的 Server List Ping 协议。服务器不可达不算命令失败——
+/// 列表需要显示"离线 + 原因"，所以网络层失败会落到 `ServerPingInfo::online = false`；
+/// 只有地址写法不合法（空主机名、端口越界、IPv6 缺方括号）才返回 `VALIDATION_ERROR`。
+///
+/// 会阻塞到超时（默认 8 秒），因此走 `spawn_blocking`：首页会并发查询多个
+/// 服务器，同步命令会把 Tauri 的 IPC 线程串行占住。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn ping_server(address: String) -> Result<ServerPingInfo, ApiError> {
-    Err(ApiError::unsupported("ping_server"))
+pub async fn ping_server(address: String) -> Result<ServerPingInfo, ApiError> {
+    let query = address.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = crate::core::server_ping::ping_default(&query).map_err(|message| {
+            ApiError::validation(message, "address", "服务器地址格式不正确。")
+        })?;
+        Ok(ServerPingInfo {
+            id: query,
+            online: report.online,
+            players: report.players,
+            max: report.max,
+            ping: report.ping,
+            motd: report.motd,
+            version: report.version,
+            error: report.error,
+        })
+    })
+    .await
+    .map_err(|error| ApiError {
+        code: "INTERNAL_ERROR".into(),
+        message: format!("服务器探测失败：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?
 }
 
 // ---------------------------------------------------------------- 账号
@@ -447,14 +472,130 @@ pub fn forget_account(
 }
 
 /// 设置或清除离线皮肤；空 `path` 表示清除。
+///
+/// 只对离线账号生效：正版与 MUA 的皮肤来自认证站，不能在这里覆盖。
+/// 设置时会校验文件确实是 PNG 且尺寸合法（64 的整数倍），并把它复制到
+/// 数据目录，避免用户之后移动/删除原文件导致皮肤失效。
+///
+/// 返回值是更新后的头像信息，前端可以直接替换头像，不必再调 `read_avatar`。
 #[tauri::command]
-#[allow(unused_variables)]
 pub fn set_offline_skin(
     app: AppHandle,
     backend: State<'_, Backend>,
     path: String,
 ) -> Result<AvatarInfo, ApiError> {
-    Err(ApiError::unsupported("set_offline_skin"))
+    let trimmed = path.trim().to_string();
+    let data_dir = backend.config_dir().to_path_buf();
+
+    if trimmed.is_empty() {
+        let avatar = {
+            let mut data = backend.data.lock().unwrap();
+            let config = data.state.config.clone();
+            let mut next = config;
+            next.offline_skin = None;
+            let expected = data.revisions.settings;
+            backend.save_config(&mut data, next, expected)?;
+            let avatar = data.avatar_for_current();
+            data.touch(StateResource::Accounts);
+            avatar
+        };
+        emit(&app, EVENT_AVATAR, avatar.clone());
+        return Ok(avatar);
+    }
+
+    let source = Path::new(&trimmed).to_path_buf();
+    if !source.is_file() {
+        return Err(ApiError::validation(
+            format!("找不到皮肤文件：{}", source.display()),
+            "path",
+            "请选择存在的 PNG 文件。",
+        ));
+    }
+    let bytes = std::fs::read(&source).map_err(|error| ApiError {
+        code: "IO_ERROR".into(),
+        message: format!("无法读取皮肤文件：{error}"),
+        retryable: false,
+        field_errors: HashMap::new(),
+    })?;
+    validate_skin_png(&bytes)?;
+
+    // 复制到数据目录：用户移动原文件后皮肤仍然有效。
+    let directory = data_dir.join("skins");
+    std::fs::create_dir_all(&directory).map_err(|error| ApiError {
+        code: "IO_ERROR".into(),
+        message: format!("无法创建皮肤目录：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?;
+    let destination = directory.join("offline-skin.png");
+
+    // 先落盘到临时文件、再 rename 覆盖：`fs::write` 直接覆盖会在中途失败时
+    // 留下半个文件，把上一张皮肤毁掉。`rename` 在同一分区上是原子的。
+    let staging = directory.join(format!("offline-skin-{}.png.tmp", std::process::id()));
+    std::fs::write(&staging, &bytes).map_err(|error| ApiError {
+        code: "IO_ERROR".into(),
+        message: format!("无法保存皮肤：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?;
+    if let Err(error) = std::fs::rename(&staging, &destination) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法保存皮肤：{error}"),
+            retryable: true,
+            field_errors: HashMap::new(),
+        });
+    }
+
+    let avatar = {
+        let mut data = backend.data.lock().unwrap();
+        let config = data.state.config.clone();
+        let mut next = config;
+        next.offline_skin = Some(destination.to_string_lossy().into_owned());
+        let expected = data.revisions.settings;
+        backend.save_config(&mut data, next, expected)?;
+        let avatar = data.avatar_for_current();
+        data.touch(StateResource::Accounts);
+        avatar
+    };
+    emit(&app, EVENT_AVATAR, avatar.clone());
+    Ok(avatar)
+}
+
+/// 校验皮肤 PNG：签名、IHDR 尺寸与体积上限。
+///
+/// 尺寸规则与 `PngSkinReader` 一致：边长是 64 的整数倍，且高等于边长
+/// 或边长的一半（64×64 / 64×32 两种经典布局）。
+fn validate_skin_png(bytes: &[u8]) -> Result<(), ApiError> {
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    let invalid = |message: &str| {
+        ApiError::validation(message.to_string(), "path", "皮肤必须是合法的 PNG 文件。")
+    };
+
+    if bytes.len() < 33 {
+        return Err(invalid("文件太小，不是完整的 PNG。"));
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err(invalid("皮肤文件不能超过 2 MB。"));
+    }
+    if bytes[..8] != [137, 80, 78, 71, 13, 10, 26, 10] {
+        return Err(invalid("文件头不是 PNG 签名。"));
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return Err(invalid("PNG 缺少 IHDR 块。"));
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if width < 64 || width > 1024 || width % 64 != 0 {
+        return Err(invalid("皮肤宽度必须是 64 的整数倍（最大 1024）。"));
+    }
+    // `height` 来自文件头，是完全不可信的值：直接写 `height * 2` 在 debug
+    // 构建下会因 u32 溢出 panic。用 checked_mul 把它变成一次普通比较。
+    if height != width && height.checked_mul(2) != Some(width) {
+        return Err(invalid("皮肤高度必须是宽度本身或宽度的一半。"));
+    }
+    Ok(())
 }
 
 /// 查询登录会话。
@@ -701,24 +842,229 @@ pub fn use_data_sources(
 }
 
 /// 测试数据源地址是否可访问。
+///
+/// 探测语义是「现在能不能拿到」，不解析正文——公告是 Markdown、其余是 JSON，
+/// 格式由各自的读取路径负责。`https` 走项目统一的 `reqwest` 客户端（需要 TLS），
+/// `http` 走 `core::data_source_probe` 的纯 std 实现。
+///
+/// 探测失败不是命令失败：`TestResultInfo::ok = false` 并带原因，
+/// 设置页把它显示成「失败 · 原因 · 耗时」。只有地址写法不合法才返回
+/// `VALIDATION_ERROR`。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn test_data_source(name: String, url: String) -> Result<TestResultInfo, ApiError> {
-    Err(ApiError::unsupported("test_data_source"))
+pub async fn test_data_source(name: String, url: String) -> Result<TestResultInfo, ApiError> {
+    use crate::core::data_source_probe;
+
+    // 地址解析不触网，先同步校验，格式错就不用起线程。
+    let target = data_source_probe::parse_url(&url)
+        .map_err(|message| ApiError::validation(message, "url", "数据源地址格式不正确。"))?;
+
+    // 探测最长 10 秒，且 https 分支会构造 `reqwest::blocking::Client`——
+    // 它不能在 Tokio 运行时线程上创建/阻塞，必须放进 `spawn_blocking`。
+    let probe_url = url.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        use std::time::Instant;
+        let started = Instant::now();
+        if target.secure {
+            let client = match reqwest::blocking::Client::builder()
+                .timeout(data_source_probe::DEFAULT_TIMEOUT)
+                .user_agent(concat!("MCUGLauncher/", env!("CARGO_PKG_VERSION")))
+                .build()
+            {
+                Ok(client) => client,
+                Err(error) => {
+                    return data_source_probe::report_https(
+                        None,
+                        Some(&format!("无法创建网络客户端：{error}")),
+                        started,
+                    );
+                }
+            };
+            match client.head(&probe_url).send() {
+                Ok(response) => data_source_probe::report_https(
+                    Some(response.status().as_u16()),
+                    None,
+                    started,
+                ),
+                Err(error) => {
+                    data_source_probe::report_https(None, Some(&error.to_string()), started)
+                }
+            }
+        } else {
+            data_source_probe::probe_plain(&target, data_source_probe::DEFAULT_TIMEOUT, started)
+        }
+    })
+    .await
+    .map_err(|error| ApiError {
+        code: "INTERNAL_ERROR".into(),
+        message: format!("数据源探测失败：{error}"),
+        retryable: true,
+        field_errors: HashMap::new(),
+    })?;
+
+    Ok(TestResultInfo {
+        name,
+        url,
+        ok: report.ok,
+        message: report.message,
+        ms: report.ms,
+    })
 }
 
 /// 恢复默认窗口尺寸。
+///
+/// **只动启动器窗口，不碰 `config.width/height`。** 那两个字段是**游戏**分辨率
+/// （`commands::launch` 把它们映射成 `resolution_width/height`），
+/// 重置启动器窗口时改写它们会把用户的游戏分辨率一起改掉。
+///
+/// 启动器窗口的默认尺寸是 `lib.rs` 建窗时硬编码的，这里与之保持一致。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn reset_window() -> Result<SavedInfo, ApiError> {
-    Err(ApiError::unsupported("reset_window"))
+pub fn reset_window(app: AppHandle) -> Result<SavedInfo, ApiError> {
+    apply_window_size(&app, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
+    Ok(SavedInfo::changed(
+        &format!("窗口尺寸已恢复默认（{DEFAULT_WINDOW_WIDTH}×{DEFAULT_WINDOW_HEIGHT}）。"),
+        Vec::new(),
+        Vec::new(),
+    ))
 }
 
-/// 打开指定目录（root / config / saves / version）。
+/// 启动器主窗口的默认尺寸，与 `lib.rs` 建窗时的 `inner_size` 保持一致。
+const DEFAULT_WINDOW_WIDTH: i32 = 1000;
+
+const DEFAULT_WINDOW_HEIGHT: i32 = 600;
+
+/// 把尺寸写回主窗口。窗口不存在（例如已关闭）时静默跳过——
+/// 尺寸已经存进配置，下次启动会生效。
+fn apply_window_size(app: &AppHandle, width: i32, height: i32) {
+    use tauri::Manager;
+
+    // 主窗口 label 形如 `main-<generation>-<index>`，取第一个匹配的即可。
+    let Some(window) = app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.starts_with(crate::MAIN_LABEL))
+        .map(|(_, window)| window)
+    else {
+        return;
+    };
+    // 先取消最大化，否则 set_size 在最大化窗口上没有可见效果。
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+    let _ = window.set_size(tauri::LogicalSize::new(width as f64, height as f64));
+    let _ = window.center();
+}
+
+/// 打开指定目录（root / config / saves / version / mods / screenshots）。
+///
+/// 目录不存在时先创建再打开——「打开存档文件夹」在没有存档时也应该给出
+/// 一个可用目录，而不是报错。`kind` 不认识时回退到游戏根目录，
+/// 与旧 Avalonia 版的行为一致。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn open_folder(kind: String) -> Result<SavedInfo, ApiError> {
-    Err(ApiError::unsupported("open_folder"))
+pub fn open_folder(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    kind: String,
+) -> Result<SavedInfo, ApiError> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let (root, instance_dir) = {
+        let data = backend.data.lock().unwrap();
+        let root = data.state.config.root().to_owned();
+        // 实例的 `id` 形如 `local:<绝对路径>`，直接取后半段，
+        // 不要自己拼 `root/versions/<name>`——`name` 是显示名，用户改过之后
+        // 就和目录名不一致了。`launch_game` 也是这么解析的。
+        let instance_dir = data
+            .state
+            .selected_instance_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("local:"))
+            .map(PathBuf::from);
+        (root, instance_dir)
+    };
+    let config_dir = backend.config_dir().to_path_buf();
+
+    // 实例级目录只有 `version` 需要真实实例。`mods` / `saves` / `screenshots`
+    // 都在**游戏根目录**下，不在实例目录里——`core::game_launch` 把
+    // `game_directory` 设成 `options.root`，`core::instance_mods::game_dir`
+    // 也是从 `versions/<name>` 反推出 root。拼成 `instance/mods` 会指向一个
+    // 永远为空的目录。
+    let needs_instance = kind == "version";
+    let Some(instance_dir) = instance_dir.or_else(|| {
+        if needs_instance {
+            None
+        } else {
+            Some(Path::new(&root).to_path_buf())
+        }
+    }) else {
+        return Err(ApiError {
+            code: "NOT_FOUND".into(),
+            message: "还没有选择实例，请先在启动页选择一个实例。".into(),
+            retryable: false,
+            field_errors: HashMap::new(),
+        });
+    };
+
+    // 游戏根目录为空时必须在拼接之前拦住。
+    // `Path::new("").join("mods")` 得到的是相对路径 `"mods"`（不是空串），
+    // 于是下面的 `create_dir_all` 会在**进程当前工作目录**下建出 `mods` /
+    // `saves`，把文件系统搞乱。所以这里判的是 `root`，不是拼出来的 `path`。
+    if root.trim().is_empty() && matches!(kind.as_str(), "root" | "mods" | "saves" | "screenshots") {
+        return Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: "还没有设置游戏目录，请先在设置里选择。".into(),
+            retryable: false,
+            field_errors: HashMap::new(),
+        });
+    }
+
+    let path = match kind.as_str() {
+        // 这三个是游戏根目录下的共享目录。
+        "mods" => Path::new(&root).join("mods"),
+        "saves" => Path::new(&root).join("saves"),
+        "screenshots" => Path::new(&root).join("screenshots"),
+        // 版本目录才是实例自己的。
+        "version" => instance_dir,
+        "config" => config_dir,
+        _ => Path::new(&root).to_path_buf(),
+    };
+
+    // 兜底：任何情况下都不要拿相对路径去 create_dir_all。
+    if !path.is_absolute() {
+        return Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: format!(
+                "目标目录不是绝对路径（{}），请先在设置里选择游戏目录。",
+                path.display()
+            ),
+            retryable: false,
+            field_errors: HashMap::new(),
+        });
+    }
+
+    // 目录不存在就建出来：打开一个空文件夹比报错有用。
+    if let Err(error) = std::fs::create_dir_all(&path) {
+        return Err(ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法创建目录 {}：{error}", path.display()),
+            retryable: true,
+            field_errors: HashMap::new(),
+        });
+    }
+
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|error| ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法打开 {}：{error}", path.display()),
+            retryable: true,
+            field_errors: HashMap::new(),
+        })?;
+
+    Ok(SavedInfo::changed(
+        &format!("已打开 {}", path.display()),
+        Vec::new(),
+        Vec::new(),
+    ))
 }
 
 /// 读取启动器运行日志。
@@ -742,12 +1088,133 @@ pub fn get_system_info(backend: State<'_, Backend>) -> SystemInfoInfo {
 }
 
 /// 校验社区身份或管理员密钥。
+///
+/// 与旧 Avalonia 版保持同一套语义：
+/// - 密钥格式先做本地校验（至少 8 个字符），不合格直接判负；
+/// - `admin`：本机还没有管理员密钥时，本次输入即成为密钥；已有密钥时必须完全一致；
+/// - `community`：直接记录为社区身份密钥（社区身份不参与鉴权，只用于署名）。
+///
+/// 密钥本身落在 `LauncherConfig` 里（`mcuglauncher.conf.json`），
+/// `has_community_key` / `has_admin_key` 随之更新，设置页据此显示"已设置"。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn verify_key(role: String, key: String) -> Result<KeyResultInfo, ApiError> {
-    Err(ApiError::unsupported("verify_key"))
-}
+pub fn verify_key(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    role: String,
+    key: String,
+) -> Result<KeyResultInfo, ApiError> {
+    let trimmed = key.trim();
+    if trimmed.chars().count() < 8 {
+        return Ok(KeyResultInfo {
+            role,
+            ok: false,
+            message: "密钥格式不正确，请向群管理员确认。".into(),
+        });
+    }
+    // 只接受两个已知角色。之前用 `if role == "admin" { … } else { … }`，
+    // 于是 "Admin"、"adm"、"" 都会静默写进 community_key 并报成功。
+    if !matches!(role.as_str(), "admin" | "community") {
+        return Ok(KeyResultInfo {
+            role,
+            ok: false,
+            message: "未知的密钥类型。".into(),
+        });
+    }
 
+    let (result, saved) = {
+        let mut data = backend.data.lock().unwrap();
+        let config = data.state.config.clone();
+        // 这里的 `expected` 只是让 `save_config` 走同一条落盘路径；真正的并发
+        // 保护在命令签名之外——`verify_key` 是用户主动点按钮触发的单次写入，
+        // 前端没有 revision 可以带。因此在锁内读取当前 revision，
+        // 保证读-改-写整体在同一个临界区里完成，不会被别的写入插进来。
+        let expected = data.revisions.settings;
+
+        if role == "admin" {
+            match config.admin_key.as_deref().filter(|key| !key.is_empty()) {
+                // 还没有密钥：本次输入即成为密钥。
+                None => {
+                    let mut next = config;
+                    next.admin_key = Some(trimmed.to_string());
+                    backend.save_config(&mut data, next, expected)?;
+                    (
+                        KeyResultInfo {
+                            role,
+                            ok: true,
+                            message: "已设置本机管理员密钥。".into(),
+                        },
+                        true,
+                    )
+                }
+                Some(existing) if existing == trimmed => (
+                    KeyResultInfo {
+                        role,
+                        ok: true,
+                        message: "验证成功".into(),
+                    },
+                    false,
+                ),
+                Some(_) => (
+                    KeyResultInfo {
+                        role,
+                        ok: false,
+                        message: "管理员密钥不匹配。".into(),
+                    },
+                    false,
+                ),
+            }
+        } else {
+            let mut next = config;
+            next.community_key = Some(trimmed.to_string());
+            backend.save_config(&mut data, next, expected)?;
+            (
+                KeyResultInfo {
+                    role,
+                    ok: true,
+                    message: "验证成功".into(),
+                },
+                true,
+            )
+        }
+    };
+
+    if saved {
+        // 一次加锁完成「读配置 → 同步 has_* 标志 → 递增 revision」，
+        // 避免两次加锁之间被别的写入插进来导致标志与配置不一致。
+        {
+            let mut data = backend.data.lock().unwrap();
+            let has_community = data
+                .state
+                .config
+                .community_key
+                .as_deref()
+                .is_some_and(|key| !key.is_empty());
+            let has_admin = data
+                .state
+                .config
+                .admin_key
+                .as_deref()
+                .is_some_and(|key| !key.is_empty());
+            data.state.has_community_key = has_community;
+            data.state.has_admin_key = has_admin;
+            data.touch(StateResource::Settings);
+        }
+        emit(
+            &app,
+            EVENT_SETTINGS_CHANGED,
+            SavedInfo::changed(
+                "密钥已保存。",
+                vec![ResourceKeyInfo {
+                    kind: "settings".into(),
+                    instance_id: None,
+                }],
+                Vec::new(),
+            ),
+        );
+    }
+
+    Ok(result)
+}
 // ---------------------------------------------------------------- 存档
 
 /// 列出本机存档备份。
@@ -1161,4 +1628,81 @@ pub fn save_recommendations(
         }],
         Vec::new(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_skin_png;
+    use std::path::Path;
+
+    /// 游戏根目录为空时，`Path::new("").join("mods")` 得到的是**相对路径**
+    /// `"mods"` 而不是空串，`is_empty()` 返回 false。如果只判拼接结果的
+    /// 空串，`create_dir_all` 就会在进程当前工作目录下建出 `mods`。
+    /// 因此必须判 `root` 本身，并且对结果再加一道绝对路径兜底。
+    #[test]
+    fn joining_an_empty_root_yields_a_relative_path() {
+        let joined = Path::new("").join("mods");
+        assert_eq!(joined, Path::new("mods"));
+        assert!(!joined.as_os_str().is_empty(), "拼接结果不是空串");
+        assert!(!joined.is_absolute(), "但它是相对路径——必须被拦住");
+    }
+
+    /// 正常配置下三个共享目录都是绝对路径，能通过兜底检查。
+    #[test]
+    fn shared_directories_are_absolute_when_root_is_set() {
+        let root = if cfg!(windows) { r"C:\games\.minecraft" } else { "/games/.minecraft" };
+        for name in ["mods", "saves", "screenshots"] {
+            let path = Path::new(root).join(name);
+            assert!(path.is_absolute(), "{} 应当是绝对路径", path.display());
+        }
+    }
+
+    /// 造一个只有 PNG 签名与 IHDR 的字节串，足够过尺寸校验。
+    fn fake_png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        bytes.extend_from_slice(&13u32.to_be_bytes()); // IHDR 长度
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0]); // bit depth / color type / …
+        bytes.extend_from_slice(&[0, 0, 0, 0]); // 假 CRC
+        bytes
+    }
+
+    #[test]
+    fn accepts_standard_skin_sizes() {
+        assert!(validate_skin_png(&fake_png(64, 64)).is_ok());
+        assert!(validate_skin_png(&fake_png(64, 32)).is_ok());
+        assert!(validate_skin_png(&fake_png(128, 128)).is_ok());
+        assert!(validate_skin_png(&fake_png(1024, 1024)).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_file_that_is_not_png() {
+        assert!(validate_skin_png(b"not a png at all, but long enough to read").is_err());
+        assert!(validate_skin_png(&[]).is_err());
+    }
+
+    #[test]
+    fn rejects_sizes_that_are_not_multiples_of_64() {
+        assert!(validate_skin_png(&fake_png(63, 63)).is_err());
+        assert!(validate_skin_png(&fake_png(100, 100)).is_err());
+        assert!(validate_skin_png(&fake_png(2048, 2048)).is_err());
+    }
+
+    #[test]
+    fn rejects_a_height_that_is_neither_width_nor_half_of_it() {
+        // 64×48 不是合法的皮肤布局。
+        assert!(validate_skin_png(&fake_png(64, 48)).is_err());
+        assert!(validate_skin_png(&fake_png(64, 64 + 64)).is_err());
+    }
+
+    /// `height` 来自文件头，完全不可信。`height * 2` 在 debug 构建下会因
+    /// u32 溢出 panic，必须走 checked_mul。
+    #[test]
+    fn survives_an_absurd_height_without_overflowing() {
+        assert!(validate_skin_png(&fake_png(64, u32::MAX)).is_err());
+        assert!(validate_skin_png(&fake_png(64, u32::MAX / 2 + 1)).is_err());
+        assert!(validate_skin_png(&fake_png(64, 0)).is_err());
+    }
 }

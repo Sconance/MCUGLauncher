@@ -72,6 +72,52 @@ pub struct LaunchOptions<'a> {
     pub ram_mb: u32,
     pub width: u32,
     pub height: u32,
+    /// 直连服务器地址（`host` 或 `host:port`）。`None` 表示普通启动。
+    ///
+    /// 1.20 起客户端支持 `--quickPlayMultiplayer`，会直接进入服务器；
+    /// 更早的版本只认 `--server` + `--port`，且只会预填服务器列表。
+    pub server: Option<&'a ServerTarget>,
+}
+
+/// 直连目标：主机与端口分开，因为旧版启动参数是两个独立开关。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerTarget {
+    pub host: String,
+    pub port: u16,
+}
+
+impl ServerTarget {
+    /// 从 `host` / `host:port` / `[::1]:port` 解析。
+    ///
+    /// 复用 `core::server_ping` 的地址解析，保证"能 ping 的地址就能直连"。
+    pub fn parse(address: &str) -> Result<Self, String> {
+        let (host, port) = crate::core::server_ping::split_address(address)?;
+        Ok(Self { host, port })
+    }
+
+    /// 1.20（协议 763）起才有 Quick Play。
+    ///
+    /// 只接受**完整的**版本号（`1.20` / `1.21.1`）。带后缀的实例目录名
+    /// （`fabric-loader-0.15.11-1.21.1`、`1.21.1-forge-52.0.20`）一律返回
+    /// `false`，退回旧参数——猜错会让游戏因为未知参数直接退出，而退回旧参数
+    /// 最坏也只是没自动进服。
+    pub fn supports_quick_play(game_version: &str) -> bool {
+        let text = game_version.trim();
+        let mut parts = text.split('.');
+        let Some(major) = parts.next().and_then(|part| part.parse::<u32>().ok()) else {
+            return false;
+        };
+        let Some(minor) = parts.next().and_then(|part| part.parse::<u32>().ok()) else {
+            return false;
+        };
+        // 剩下的部分必须全是数字：`1.21.1` 合法，`1.21.1-forge-52` 不合法。
+        for part in parts {
+            if part.parse::<u32>().is_err() {
+                return false;
+            }
+        }
+        major == 1 && minor >= 20
+    }
 }
 
 pub struct PreparedLaunch {
@@ -264,6 +310,25 @@ pub(crate) fn prepare_launch(
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "版本缺少游戏启动参数。"))?;
         for arg in args.split_whitespace() {
             command.arg(replace_fields(arg, &fields)?);
+        }
+    }
+
+    // 直连服务器。放在所有版本参数之后：客户端只认最后一次出现的值。
+    if let Some(server) = options.server {
+        // IPv6 字面量必须带方括号，否则 `::1:25565` 无法解析。
+        let host = if server.host.contains(':') {
+            format!("[{}]", server.host)
+        } else {
+            server.host.clone()
+        };
+        if ServerTarget::supports_quick_play(&version.game_version) {
+            // Quick Play 会跳过主菜单直接进服。
+            command.arg("--quickPlayMultiplayer");
+            command.arg(format!("{host}:{}", server.port));
+        } else {
+            // 旧版本只有 --server / --port，效果是把地址预填进多人列表。
+            command.arg("--server").arg(&host);
+            command.arg("--port").arg(server.port.to_string());
         }
     }
     Ok(PreparedLaunch { command, natives })
@@ -525,5 +590,79 @@ mod tests {
             args[1],
             "-DignoreList=client-extra,neoforge-21.4.161.jar,1.21.4.jar"
         );
+    }
+
+    // ── 直连服务器 ────────────────────────────────────────────
+
+    #[test]
+    fn parses_server_targets_with_and_without_a_port() {
+        let target = ServerTarget::parse("play.mcug.cn:25565").unwrap();
+        assert_eq!(target.host, "play.mcug.cn");
+        assert_eq!(target.port, 25565);
+
+        let target = ServerTarget::parse("example.com").unwrap();
+        assert_eq!(target.host, "example.com");
+        assert_eq!(target.port, 25565);
+
+        let target = ServerTarget::parse("[::1]:25566").unwrap();
+        assert_eq!(target.host, "::1");
+        assert_eq!(target.port, 25566);
+    }
+
+    #[test]
+    fn rejects_malformed_server_targets() {
+        assert!(ServerTarget::parse("").is_err());
+        assert!(ServerTarget::parse("host:port").is_err());
+        assert!(ServerTarget::parse("host:99999").is_err());
+    }
+
+    #[test]
+    fn quick_play_requires_minecraft_1_20_or_newer() {
+        // 1.20 引入 Quick Play。
+        assert!(ServerTarget::supports_quick_play("1.20"));
+        assert!(ServerTarget::supports_quick_play("1.20.1"));
+        assert!(ServerTarget::supports_quick_play("1.21.1"));
+        assert!(ServerTarget::supports_quick_play("1.21"));
+
+        // 1.19 及更早只能用 --server / --port。
+        assert!(!ServerTarget::supports_quick_play("1.19.4"));
+        assert!(!ServerTarget::supports_quick_play("1.7.10"));
+        assert!(!ServerTarget::supports_quick_play("1.8.9"));
+
+        // 无法解析的版本号保守退回旧参数，不要猜。
+        assert!(!ServerTarget::supports_quick_play(""));
+        assert!(!ServerTarget::supports_quick_play("snapshot"));
+        assert!(!ServerTarget::supports_quick_play("2.0"));
+    }
+
+    /// 加载器实例的目录名形如 `fabric-loader-0.15.11-1.21.1`，
+    /// 拿它去判断版本特性会一律失败。必须用继承链最底层的纯版本号。
+    #[test]
+    fn loader_instance_names_are_not_valid_game_versions() {
+        assert!(!ServerTarget::supports_quick_play("fabric-loader-0.15.11-1.21.1"));
+        assert!(!ServerTarget::supports_quick_play("neoforge-21.1.80"));
+        assert!(!ServerTarget::supports_quick_play("1.21.1-forge-52.0.20"));
+
+        // 同一个游戏版本，用纯版本号判断才正确。
+        assert!(ServerTarget::supports_quick_play("1.21.1"));
+    }
+
+    /// 拼给客户端的地址：IPv6 字面量必须带方括号，
+    /// 否则 `::1:25565` 无法解析。
+    #[test]
+    fn server_addresses_are_bracketed_for_ipv6() {
+        let v6 = ServerTarget::parse("[::1]:25565").unwrap();
+        assert_eq!(v6.host, "::1");
+        // 与 prepare_launch 里的拼接逻辑保持一致。
+        let host = if v6.host.contains(':') {
+            format!("[{}]", v6.host)
+        } else {
+            v6.host.clone()
+        };
+        assert_eq!(format!("{host}:{}", v6.port), "[::1]:25565");
+
+        // 普通主机名不加方括号。
+        let v4 = ServerTarget::parse("play.mcug.cn:25565").unwrap();
+        assert_eq!(v4.host, "play.mcug.cn");
     }
 }

@@ -37,6 +37,20 @@ impl Backend {
             local_instances::empty_catalog()
         });
         data.state.config = config;
+        // `Data::demo()` 里的 has_* 是演示值；真实启动必须按配置文件重算，
+        // 否则全新安装（一个密钥都没有）也会报告"已设置"。
+        data.state.has_community_key = data
+            .state
+            .config
+            .community_key
+            .as_deref()
+            .is_some_and(|key| !key.is_empty());
+        data.state.has_admin_key = data
+            .state
+            .config
+            .admin_key
+            .as_deref()
+            .is_some_and(|key| !key.is_empty());
         data.replace_instance_catalog(catalog);
         Ok(Self {
             data: Mutex::new(data),

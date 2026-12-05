@@ -25,7 +25,7 @@ function kindLabel(kind: string): string {
 
 /** 发现页的收藏分区：收藏列表来自后端状态，安装与取消均通过命令提交。 */
 export default function BookmarksSection() {
-  const { bookmarks, refreshState } = useLauncher();
+  const { overview, instances: instanceCatalog, bookmarks, refreshState } = useLauncher();
   const [status, setStatus] = useState("");
   const [selected, setSelected] = useState<FavoriteInfo | null>(null);
   const [versions, setVersions] = useState<ResourceVersionsInfo | null>(null);
@@ -64,8 +64,17 @@ export default function BookmarksSection() {
       setFolderPrompt(true);
       return;
     }
-    await queueContentVersion(versions.token, versionId, "instance");
-    setStatus("下载请求已提交，请查看任务列表。");
+    // 安装到实例必须显式带上 instanceId：后端不会读"用户当前选中的实例"，
+    // 否则切换实例后提交的旧请求会装错地方。
+    const targetInstance = instanceCatalog?.items.find(
+      (item) => item.id === overview?.selectedInstanceId && !item.isPlaceholder,
+    );
+    if (!targetInstance) {
+      setStatus("请先在启动页选择一个实例，再安装到实例。");
+      return;
+    }
+    await queueContentVersion(versions.token, versionId, "instance", "", targetInstance.id);
+    setStatus(`已提交到 ${targetInstance.displayName}，请查看任务列表。`);
   };
 
   const removeFavorite = async (favorite: FavoriteInfo) => {
