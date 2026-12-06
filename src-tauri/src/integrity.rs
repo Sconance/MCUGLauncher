@@ -124,7 +124,7 @@ fn shell_relaunch(args: Vec<String>) -> io::Result<()> {
         .encode_utf16()
         .chain([0])
         .collect();
-    let verb = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    let verb: Vec<u16> = "runas".encode_utf16().chain([0]).collect();
     // SAFETY: All provided strings are NUL-terminated and live through the call.
     let status = unsafe {
         ShellExecuteW(
@@ -137,54 +137,57 @@ fn shell_relaunch(args: Vec<String>) -> io::Result<()> {
         )
     } as isize;
     if status <= 32 {
-        return Err(io::Error::other(format!("ShellExecuteW returned {status}")));
+        let error = io::Error::last_os_error();
+        return Err(io::Error::other(format!(
+            "ShellExecuteW returned {status} ({error})"
+        )));
     }
     Ok(())
 }
 
-/// Returns whether startup needs confirmation after a relaunch.
-pub(crate) fn prepare_startup() -> bool {
-    if !is_low_integrity() {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        let args: Vec<_> = std::env::args().skip(1).collect();
-        if args.iter().any(|arg| arg == RELAUNCH_MARKER) {
-            return true;
-        }
-        match shell_relaunch(args) {
-            Ok(()) => std::process::exit(0),
-            Err(error) => eprintln!("[mcugl] 低完整性重启失败：{error}"),
-        }
-    }
-    false
+#[cfg(any(windows, test))]
+fn has_relaunch_marker(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == RELAUNCH_MARKER)
 }
 
-pub(crate) fn confirm_startup() {
-    #[cfg(windows)]
-    {
-        let title: Vec<u16> = "MCUG Launcher".encode_utf16().chain([0]).collect();
-        let message: Vec<u16> = "当前以受限权限运行，无法写入游戏目录。是否仍以当前权限继续启动？继续后模组/存档写入可能失败。"
+/// Handles a low-integrity launch before the main window is created.
+pub(crate) fn prepare_startup() {
+    if is_low_integrity() {
+        #[cfg(windows)]
+        offer_elevated_relaunch();
+    }
+}
+
+#[cfg(windows)]
+fn offer_elevated_relaunch() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if has_relaunch_marker(&args) {
+        eprintln!("[mcugl] 重启后仍为低完整性，继续以受限权限启动");
+        return;
+    }
+
+    let title: Vec<u16> = "MCUG Launcher".encode_utf16().chain([0]).collect();
+    let message: Vec<u16> =
+        "当前以受限权限运行，无法写入游戏目录。是否以管理员权限重新启动？（会弹出 UAC 确认）"
             .encode_utf16()
             .chain([0])
             .collect();
-        // A synchronous Win32 dialog can run during setup, before Tauri's event loop is ready.
-        // SAFETY: Both strings are NUL-terminated and there is no owner window yet.
-        let answer = unsafe {
-            MessageBoxW(
-                null_mut(),
-                message.as_ptr(),
-                title.as_ptr(),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-            )
-        };
-        if answer != IDYES {
-            std::process::exit(0);
+    // SAFETY: Both strings are NUL-terminated and there is no owner window yet.
+    let answer = unsafe {
+        MessageBoxW(
+            null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        )
+    };
+    if answer == IDYES {
+        match shell_relaunch(args) {
+            Ok(()) => std::process::exit(0),
+            Err(error) => eprintln!("[mcugl] 管理员权限重启失败，继续以受限权限启动：{error}"),
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +198,19 @@ mod tests {
         assert!(!is_low_rid(0));
         assert!(!is_low_rid(0x2000));
         assert!(!is_low_rid(0x3000));
+    }
+
+    #[test]
+    fn recognizes_only_an_exact_relaunch_argument() {
+        assert!(has_relaunch_marker(&[
+            "other".into(),
+            RELAUNCH_MARKER.into()
+        ]));
+        assert!(!has_relaunch_marker(&[]));
+        assert!(!has_relaunch_marker(&[
+            "--mcugl-relaunched=true".into(),
+            "foo --mcugl-relaunched".into(),
+        ]));
     }
 
     #[cfg(windows)]

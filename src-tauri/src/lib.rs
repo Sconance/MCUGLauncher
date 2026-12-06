@@ -579,7 +579,6 @@ pub(crate) fn switch_frontend(app: &AppHandle, next: Option<Frontend>) -> Result
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let confirm_low_integrity = integrity::prepare_startup();
     eprintln!("[mcugl] device_os={DEVICE_OS}");
     // 已安装的前端来自数据目录里的配置，只能在 setup 里解析；但 `mcugl://` 自定义
     // 协议必须在建 Builder 时注册。用共享槽位把 setup 解析出来的前端交给协议处理器。
@@ -618,9 +617,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
-            if confirm_low_integrity {
-                integrity::confirm_startup();
-            }
+            integrity::prepare_startup();
             let handle = app.handle();
             if let Some(detail) = &startup_error {
                 report_fatal(handle, "MCUG Launcher 无法加载第三方前端", detail);
