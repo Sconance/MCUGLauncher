@@ -12,6 +12,7 @@ pub mod java_runtime;
 pub(crate) mod launch_profile;
 mod loader_install;
 pub(crate) mod meta_loader;
+pub(crate) mod microsoft;
 pub mod mod_sources;
 pub(crate) mod modrinth_pack;
 pub mod neoforge;

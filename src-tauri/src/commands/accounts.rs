@@ -2,12 +2,13 @@
 //!
 //! 登录状态是判别式会话；访问令牌不得通过 DTO 返回到前端。
 
-use std::{collections::HashMap, path::Path};
-use tauri::{AppHandle, State};
+use std::{collections::HashMap, path::Path, sync::Arc};
+use tauri::{AppHandle, Manager, State};
 
-use super::{EVENT_AVATAR, emit};
+use super::{EVENT_AVATAR, emit, generated_id};
 use crate::{
     core::avatar::{self, SkinSaveError},
+    core::microsoft::{self, Session},
     demo::StateResource,
     model::{ApiError, AvatarInfo, LoginSessionInfo, ResourceKeyInfo, SavedInfo},
     state::Backend,
@@ -21,15 +22,53 @@ pub fn read_avatar(backend: State<'_, Backend>) -> AvatarInfo {
     backend.resolve_current_avatar()
 }
 
-/// 创建登录会话；演示后端未连接认证服务。
+/// 创建设备码会话并启动后台授权轮询。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn start_login(
+pub async fn start_login(
+    app: AppHandle,
     provider: String,
     account: Option<String>,
     password: Option<String>,
 ) -> Result<LoginSessionInfo, ApiError> {
-    Err(ApiError::unsupported("start_login"))
+    if provider != "microsoft" {
+        return Err(ApiError::unsupported("start_login"));
+    }
+    drop((account, password));
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = microsoft::client().map_err(|error| ApiError::from(&error))?;
+        let code =
+            microsoft::request_device_code(&client).map_err(|error| ApiError::from(&error))?;
+        let id = generated_id("auth");
+        let session = Arc::new(Session::new(&code));
+        let initial = session_info(&id, session.status());
+        let worker = session.clone();
+        let backend = app.state::<Backend>();
+        {
+            let mut sessions = backend.login_sessions.lock().unwrap();
+            sessions.retain(|_, session| session.retain());
+            sessions.insert(id.clone(), session);
+        }
+        let worker_app = app.clone();
+        if std::thread::Builder::new()
+            .name("mcugl-microsoft-login".into())
+            .spawn(move || {
+                worker.run(&client, &code, |login| {
+                    let backend = worker_app.state::<Backend>();
+                    let id = login.account.id.clone();
+                    backend.credentials.with_account(&id, || {
+                        worker.complete(|| backend.save_microsoft_account(login))
+                    });
+                });
+            })
+            .is_err()
+        {
+            backend.login_sessions.lock().unwrap().remove(&id);
+            return Err(internal_error("无法启动微软登录后台任务。"));
+        }
+        Ok(initial)
+    })
+    .await
+    .map_err(|_| internal_error("微软登录后台任务意外结束。"))?
 }
 
 /// 按稳定 ID 切换当前账号。
@@ -68,10 +107,10 @@ pub fn forget_account(
     backend: State<'_, Backend>,
     account_id: String,
 ) -> Result<SavedInfo, ApiError> {
-    {
+    backend.credentials.with_account(&account_id, || {
         let mut data = backend.data.lock().unwrap();
-        backend.forget_account(&mut data, &account_id)?;
-    }
+        backend.forget_account(&mut data, &account_id)
+    })?;
     let avatar = backend.resolve_current_avatar();
     emit(&app, EVENT_AVATAR, avatar);
     Ok(SavedInfo::changed(
@@ -151,24 +190,111 @@ pub fn set_offline_skin(
 
 /// 查询登录会话。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn get_login_session(auth_session_id: String) -> Result<LoginSessionInfo, ApiError> {
-    Err(ApiError::unsupported("get_login_session"))
-}
-
-/// 为登录会话选择角色。
-#[tauri::command]
-#[allow(unused_variables)]
-pub fn select_login_profile(
+pub fn get_login_session(
+    backend: State<'_, Backend>,
     auth_session_id: String,
-    profile_id: String,
 ) -> Result<LoginSessionInfo, ApiError> {
-    Err(ApiError::unsupported("select_login_profile"))
+    let session = find_session(&backend, &auth_session_id)?;
+    Ok(session_info(&auth_session_id, session.status()))
 }
 
-/// 取消登录会话。
+/// Microsoft 只有一个 Java 档案，重复选择该档案时返回已完成状态。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn cancel_login(auth_session_id: String) -> Result<LoginSessionInfo, ApiError> {
-    Err(ApiError::unsupported("cancel_login"))
+pub fn select_login_profile(
+    backend: State<'_, Backend>,
+    auth_session_id: String,
+    profile_id: Option<String>,
+) -> Result<LoginSessionInfo, ApiError> {
+    let status = find_session(&backend, &auth_session_id)?.status();
+    if let microsoft::Status::Succeeded(account_id) = &status {
+        if profile_id
+            .as_deref()
+            .is_none_or(|id| account_id == id || account_id.strip_prefix("microsoft:") == Some(id))
+        {
+            return Ok(session_info(&auth_session_id, status));
+        }
+        return Err(ApiError::validation(
+            "该角色不属于此登录会话。",
+            "profileId",
+            "请使用此会话的 Minecraft 档案 ID。",
+        ));
+    }
+    Err(ApiError {
+        code: "CONFLICT".into(),
+        message: "此登录会话没有可选择的角色。".into(),
+        retryable: false,
+        field_errors: Default::default(),
+    })
+}
+
+#[tauri::command]
+pub fn cancel_login(
+    backend: State<'_, Backend>,
+    auth_session_id: String,
+) -> Result<LoginSessionInfo, ApiError> {
+    let session = find_session(&backend, &auth_session_id)?;
+    Ok(session_info(&auth_session_id, session.cancel()))
+}
+
+fn find_session(backend: &Backend, id: &str) -> Result<Arc<Session>, ApiError> {
+    backend
+        .login_sessions
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or_else(|| ApiError {
+            code: "NOT_FOUND".into(),
+            message: "登录会话不存在。".into(),
+            retryable: false,
+            field_errors: Default::default(),
+        })
+}
+
+fn session_info(id: &str, status: microsoft::Status) -> LoginSessionInfo {
+    let auth_session_id = id.into();
+    match status {
+        microsoft::Status::Awaiting { url, user_code } => LoginSessionInfo::Variant0 {
+            auth_session_id,
+            authorization_url: url,
+            user_code,
+            state: serde_json::json!("awaitingAuthorization"),
+        },
+        microsoft::Status::Succeeded(account_id) => LoginSessionInfo::Variant2 {
+            auth_session_id,
+            account_id,
+            state: serde_json::json!("succeeded"),
+        },
+        microsoft::Status::Failed(error) => LoginSessionInfo::Variant3 {
+            auth_session_id,
+            error: crate::schema_dto::generated::accounts::ApiError {
+                code: error
+                    .code
+                    .parse()
+                    .expect("login error code must match the account schema"),
+                message: error.message.clone(),
+                retryable: error.retryable,
+                field_errors: error.field_errors.clone(),
+            },
+            state: serde_json::json!("failed"),
+        },
+        microsoft::Status::Cancelled | microsoft::Status::Expired => {
+            let state = if matches!(status, microsoft::Status::Cancelled) {
+                "cancelled"
+            } else {
+                "expired"
+            };
+            serde_json::from_value(serde_json::json!({"state": state, "authSessionId": id}))
+                .expect("login terminal state must match the account schema")
+        }
+    }
+}
+
+fn internal_error(message: &str) -> ApiError {
+    ApiError {
+        code: "INTERNAL_ERROR".into(),
+        message: message.into(),
+        retryable: true,
+        field_errors: Default::default(),
+    }
 }

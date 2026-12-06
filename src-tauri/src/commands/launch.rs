@@ -22,6 +22,7 @@ use crate::{
             prepare_launch,
         },
         launch_profile::VersionProfile,
+        microsoft,
     },
     demo::StateResource,
     launch_options,
@@ -41,7 +42,12 @@ struct LaunchRequest {
     instance: PathBuf,
     name: String,
     settings: LaunchSettings,
-    player: PlayerProfile,
+    player: LaunchPlayer,
+}
+
+enum LaunchPlayer {
+    Offline(PlayerProfile),
+    Microsoft(AccountInfo),
 }
 
 #[tauri::command]
@@ -164,11 +170,13 @@ fn start_launch(
         .find(|account| account.id == account_id)
         .ok_or_else(|| api_error("NOT_FOUND", "所选账号不存在。"))?;
     let player = if account.kind == "offline" {
-        offline_profile(&account.player).map_err(|error| {
+        LaunchPlayer::Offline(offline_profile(&account.player).map_err(|error| {
             ApiError::validation("离线账号无法启动游戏。", "accountId", error.to_string())
-        })?
+        })?)
+    } else if account.kind == "microsoft" {
+        LaunchPlayer::Microsoft(account.clone())
     } else {
-        resolve_online_profile(account)?
+        return Err(api_error("UNSUPPORTED", "当前账号的在线启动尚未接入。"));
     };
     if data.games.iter().any(|game| {
         game.instance_id == instance_id && !matches!(game.status.as_str(), "failed" | "exited")
@@ -236,12 +244,11 @@ fn start_launch(
     })
 }
 
-/// 正版与其他登录方式接入后在这里校验、刷新并返回账号凭据。
-fn resolve_online_profile(_account: &AccountInfo) -> Result<PlayerProfile, ApiError> {
-    Err(api_error(
-        "UNSUPPORTED",
-        "当前账号的登录启动尚未接入，请使用离线账号。",
-    ))
+fn resolve_online_profile(
+    backend: &Backend,
+    account: &AccountInfo,
+) -> Result<PlayerProfile, io::Error> {
+    microsoft::resolve_profile(&backend.credentials, account).map_err(io::Error::other)
 }
 
 #[tauri::command]
@@ -270,6 +277,7 @@ pub fn stop_game(backend: State<'_, Backend>, session_id: String) -> Result<Save
 
 fn run_game(app: &AppHandle, request: LaunchRequest) {
     let backend = app.state::<Backend>();
+    let mut online = None;
     let prepared = (|| {
         launch_phase(&backend, &request.task_id, "resolvingVersion")?;
         let versions = request
@@ -300,6 +308,13 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
             &game_roots,
         )?;
         let natives_fallback = backend.config_dir().join("natives");
+        let player = match &request.player {
+            LaunchPlayer::Offline(player) => player,
+            LaunchPlayer::Microsoft(account) => {
+                launch_phase(&backend, &request.task_id, "authenticating")?;
+                online.insert(resolve_online_profile(&backend, account)?)
+            }
+        };
         launch_phase(&backend, &request.task_id, "preparingFiles")?;
         prepare_launch(
             &version,
@@ -308,7 +323,7 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
                 version_dir: &request.instance,
                 natives_fallback_dir: Some(&natives_fallback),
                 java: &java,
-                player: &request.player,
+                player,
                 ram_mb: request.settings.ram_mb.clamp(512, 65536) as u32,
                 width: request.settings.width.clamp(640, 7680) as u32,
                 height: request.settings.height.clamp(480, 4320) as u32,
@@ -441,7 +456,10 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
 
     // 在全局锁外读取崩溃日志尾部的关键原因，避免持锁磁盘 I/O。
     let crash_reason = if !exit.as_ref().is_ok_and(|status| status.success() || killed) {
-        diagnose_crash_log(&log_path)
+        diagnose_crash_log(
+            &log_path,
+            online.as_ref().map(|player| player.access_token.as_str()),
+        )
     } else {
         None
     };
@@ -507,6 +525,12 @@ fn timestamp() -> String {
 }
 
 fn launch_io_error(error: io::Error) -> ApiError {
+    if let Some(error) = error
+        .get_ref()
+        .and_then(|error| error.downcast_ref::<microsoft::Error>())
+    {
+        return error.into();
+    }
     let code = match error.kind() {
         io::ErrorKind::NotFound => "NOT_FOUND",
         io::ErrorKind::Unsupported => "UNSUPPORTED",

@@ -16,7 +16,7 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 ## 当前演示能力限制
 
-OptiFine、LiteLoader 等加载器的安装和启动、在线登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
+OptiFine、LiteLoader 等加载器的安装和启动、MUA 登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
 
 任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
 
@@ -58,7 +58,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线账号。提交后返回会话与准备任务 ID |
+| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线和微软账号。提交后返回会话与准备任务 ID |
 | `launch_to_server` | `instanceId`, `accountId`, `serverAddress` | `LaunchAcceptedInfo` | 按指定服务器地址直连启动实例，临时覆盖该次启动的目标服务器地址 |
 
 ### 服务器
@@ -74,13 +74,17 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
 | `read_avatar` | — | `AvatarInfo` | 当前头像 |
-| `start_login` | `provider`, `account?`, `password?` | `LoginSessionInfo` | 创建登录会话；演示后端返回 `UNSUPPORTED` |
-| `get_login_session` | `authSessionId` | `LoginSessionInfo` | 查询登录会话阶段 |
-| `select_login_profile` | `authSessionId`, `profileId` | `LoginSessionInfo` | 为会话选择 MUA 角色 |
-| `cancel_login` | `authSessionId` | `LoginSessionInfo` | 取消登录会话 |
+| `start_login` | `provider`, `account?`, `password?` | `LoginSessionInfo` | 桌面端 `microsoft` 申请设备码，返回 `awaitingAuthorization` 并启动后台轮询。MUA 返回 `UNSUPPORTED` |
+| `get_login_session` | `authSessionId` | `LoginSessionInfo` | 查询当前进度或终态，未知会话返回 `NOT_FOUND` |
+| `select_login_profile` | `authSessionId`, `profileId?` | `LoginSessionInfo` | 保留给多档案服务。微软的单一档案自动保存，可用该档案的 UUID 或账号 ID 重复确认，也可省略 `profileId` |
+| `cancel_login` | `authSessionId` | `LoginSessionInfo` | 取消进行中的会话，唤醒并停止轮询。已结束的会话返回原状态 |
 | `select_account` | `accountId` | `SavedInfo` | 按稳定 ID 切换当前账号，推送 `state`、`avatar` |
-| `forget_account` | `accountId` | `SavedInfo` | 按稳定 ID 移除在线账号；离线账号不可删除 |
+| `forget_account` | `accountId` | `SavedInfo` | 按稳定 ID 移除微软账号与对应的系统凭据。离线账号不可删除 |
 | `set_offline_skin` | `path` | `AvatarInfo` | 设置/清除本地皮肤，推送 `avatar` |
+
+设备码阶段返回 `authSessionId`、`authorizationUrl` 和 `userCode`。浏览器打开 `authorizationUrl`，需要时粘贴 `userCode`。后端按 Microsoft 提供的间隔轮询，`slow_down` 后增加五秒。授权后自动完成 Xbox 和 Minecraft 认证、检查权益并保存 Java 档案，返回 `succeeded { authSessionId, accountId }`。授权拒绝和认证错误返回 `failed` 与结构化错误，设备码失效返回 `expired`。会话存在于内存，进程重启会清除。只要取消先于账号保存，正在途中的网络请求就不会导致迟到的账号写入。当前账号通过 `select_account` 切换。
+
+微软账号的 `id`、`kind`、`player`、`uuid` 保存到与 `mcuglauncher.conf.json` 同目录的 `microsoft-accounts.json`，启动时恢复。微软 refresh token、Minecraft access token 与其到期时间保存在 Windows Credential Manager、macOS Keychain 或 Linux Secret Service。令牌不进入 DTO 或账号 JSON。在线启动使用 `msa` 与有效的 Minecraft access token，按账号串行刷新，Minecraft 令牌使用服务端的 `expires_in`。
 
 ### 设置与系统
 

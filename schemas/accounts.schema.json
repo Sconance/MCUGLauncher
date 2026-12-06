@@ -179,7 +179,8 @@
           "required": [
             "state",
             "authSessionId",
-            "authorizationUrl"
+            "authorizationUrl",
+            "userCode"
           ],
           "properties": {
             "state": {
@@ -189,6 +190,9 @@
               "type": "string"
             },
             "authorizationUrl": {
+              "type": "string"
+            },
+            "userCode": {
               "type": "string"
             }
           },

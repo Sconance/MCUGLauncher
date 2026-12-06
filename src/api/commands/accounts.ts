@@ -17,7 +17,7 @@ export const getLoginSession = (authSessionId: string) =>
   call<LoginSessionInfo>("get_login_session", { authSessionId });
 
 /** 为等待角色选择的登录会话选择角色。 */
-export const selectLoginProfile = (authSessionId: string, profileId: string) =>
+export const selectLoginProfile = (authSessionId: string, profileId?: string) =>
   call<LoginSessionInfo>("select_login_profile", { authSessionId, profileId });
 
 /** 取消登录会话。 */

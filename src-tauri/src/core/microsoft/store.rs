@@ -1,0 +1,278 @@
+use std::{
+    collections::HashMap,
+    fs,
+    io::{self, Write},
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+
+use super::Error;
+use crate::model::AccountInfo;
+
+const FILE_NAME: &str = "microsoft-accounts.json";
+const PREFIX: &str = "microsoft:";
+const SERVICE: &str = "com.mcug.launcher.microsoft";
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct AccountRecord {
+    pub id: String,
+    pub kind: String,
+    pub player: String,
+    pub uuid: String,
+}
+
+impl AccountRecord {
+    pub(super) fn new(uuid: String, player: String) -> Result<Self, Error> {
+        if uuid.len() != 32
+            || !uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || player.is_empty()
+        {
+            return Err(Error::invalid_response("Minecraft 角色"));
+        }
+        let uuid = uuid.to_ascii_lowercase();
+        Ok(Self {
+            id: format!("{PREFIX}{uuid}"),
+            kind: "microsoft".into(),
+            player,
+            uuid,
+        })
+    }
+
+    pub fn info(&self) -> AccountInfo {
+        AccountInfo {
+            id: self.id.clone(),
+            kind: self.kind.clone(),
+            player: self.player.clone(),
+            status: "ready".into(),
+        }
+    }
+}
+
+pub(crate) fn uuid(account: &AccountInfo) -> Result<&str, Error> {
+    account
+        .id
+        .strip_prefix(PREFIX)
+        .ok_or_else(|| Error::auth("请先登录微软账号。"))
+}
+
+pub(crate) fn load_accounts(directory: &Path) -> io::Result<Vec<AccountRecord>> {
+    match fs::read(directory.join(FILE_NAME)) {
+        Ok(bytes) => {
+            let records: Vec<AccountRecord> = serde_json::from_slice(&bytes)?;
+            let mut ids = std::collections::HashSet::new();
+            for record in &records {
+                let expected = AccountRecord::new(record.uuid.clone(), record.player.clone())
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.message))?;
+                if expected.id != record.id
+                    || expected.uuid != record.uuid
+                    || expected.kind != record.kind
+                    || !ids.insert(&record.id)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "微软账号列表存在无效或重复记录。",
+                    ));
+                }
+            }
+            Ok(records)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) struct AccountsWrite(tempfile::NamedTempFile);
+
+impl AccountsWrite {
+    pub fn stage(directory: &Path, accounts: &[AccountRecord]) -> Result<Self, Error> {
+        fn write(
+            directory: &Path,
+            accounts: &[AccountRecord],
+        ) -> io::Result<tempfile::NamedTempFile> {
+            let mut file = tempfile::NamedTempFile::new_in(directory)?;
+            serde_json::to_writer_pretty(&mut file, accounts)?;
+            writeln!(file)?;
+            file.as_file().sync_all()?;
+            Ok(file)
+        }
+
+        write(directory, accounts)
+            .map(Self)
+            .map_err(|_| Error::storage("无法写入微软账号列表。"))
+    }
+
+    pub fn commit(self, directory: &Path) -> Result<(), Error> {
+        self.0
+            .persist(directory.join(FILE_NAME))
+            .map(|_| ())
+            .map_err(|_| Error::storage("无法替换微软账号列表。"))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct MinecraftToken {
+    pub access_token: String,
+    expires_at: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+impl MinecraftToken {
+    pub fn new(access_token: String, expires_in: u64) -> Result<Self, Error> {
+        if access_token.is_empty() || expires_in == 0 {
+            return Err(Error::invalid_response("Minecraft 令牌"));
+        }
+        Ok(Self {
+            access_token,
+            expires_at: now().saturating_add(expires_in),
+        })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        now() < self.expires_at
+    }
+}
+
+pub(crate) struct CredentialStore {
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    directory: std::path::PathBuf,
+}
+
+impl CredentialStore {
+    pub fn new(directory: &Path) -> Self {
+        Self {
+            locks: Mutex::default(),
+            directory: directory
+                .canonicalize()
+                .unwrap_or_else(|_| directory.to_owned()),
+        }
+    }
+
+    pub fn with_account<T>(&self, id: &str, operation: impl FnOnce() -> T) -> T {
+        let lock = self
+            .locks
+            .lock()
+            .unwrap()
+            .entry(id.into())
+            .or_default()
+            .clone();
+        let _guard = lock.lock().unwrap();
+        operation()
+    }
+
+    fn entry(&self, id: &str, kind: &str) -> Result<keyring::Entry, Error> {
+        use sha2::{Digest, Sha256};
+
+        let directory = Sha256::digest(self.directory.as_os_str().as_encoded_bytes());
+        keyring::Entry::new(SERVICE, &format!("{directory:x}:{id}:{kind}"))
+            .map_err(|_| keyring_error())
+    }
+
+    fn read(&self, id: &str, kind: &str) -> Result<Option<Vec<u8>>, Error> {
+        match self.entry(id, kind)?.get_secret() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(keyring_error()),
+        }
+    }
+
+    pub(super) fn read_minecraft(&self, id: &str) -> Result<Option<MinecraftToken>, Error> {
+        self.read(id, "minecraft")?
+            .map(|secret| {
+                serde_json::from_slice(&secret)
+                    .map_err(|_| Error::auth("Minecraft 凭据无效，请重新登录。"))
+            })
+            .transpose()
+    }
+
+    pub(super) fn read_refresh(&self, id: &str) -> Result<String, Error> {
+        let secret = self
+            .read(id, "refresh")?
+            .ok_or_else(|| Error::auth("找不到微软登录凭据，请重新登录。"))?;
+        String::from_utf8(secret).map_err(|_| Error::auth("微软登录凭据无效，请重新登录。"))
+    }
+
+    pub(super) fn write_minecraft(&self, id: &str, token: &MinecraftToken) -> Result<(), Error> {
+        let value = serde_json::to_vec(token).map_err(|_| keyring_error())?;
+        self.entry(id, "minecraft")?
+            .set_secret(&value)
+            .map_err(|_| keyring_error())
+    }
+
+    pub(super) fn write_refresh(&self, id: &str, token: &str) -> Result<(), Error> {
+        self.entry(id, "refresh")?
+            .set_secret(token.as_bytes())
+            .map_err(|_| keyring_error())
+    }
+
+    pub fn forget(
+        &self,
+        id: &str,
+        commit: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let refresh = self.read(id, "refresh")?;
+        self.delete(id)?;
+        if let Err(error) = commit() {
+            // The cached Minecraft token can be recreated on the next launch.
+            if let Some(refresh) = refresh {
+                self.entry(id, "refresh")?
+                    .set_secret(&refresh)
+                    .map_err(|_| {
+                        Error::storage("账号列表保存失败，且无法恢复微软凭据，请重新登录。")
+                    })?;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), Error> {
+        for kind in ["minecraft", "refresh"] {
+            match self.entry(id, kind)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(_) => return Err(keyring_error()),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn keyring_error() -> Error {
+    Error::storage("无法访问系统凭据库，请检查凭据服务是否可用且已解锁。")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_json_round_trips_without_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let record = AccountRecord::new("a".repeat(32), "Player".into()).unwrap();
+        assert!(load_accounts(directory.path()).unwrap().is_empty());
+        AccountsWrite::stage(directory.path(), std::slice::from_ref(&record))
+            .unwrap()
+            .commit(directory.path())
+            .unwrap();
+        assert_eq!(load_accounts(directory.path()).unwrap()[0].id, record.id);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(json[0].as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn token_is_valid_until_server_expiry() {
+        let mut token = MinecraftToken::new("token".into(), 10).unwrap();
+        assert!(token.is_valid());
+        token.expires_at = now();
+        assert!(!token.is_valid());
+    }
+}
