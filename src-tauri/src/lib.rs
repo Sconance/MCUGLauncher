@@ -25,7 +25,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 pub(crate) const DEVICE_OS: &str = std::env::consts::OS;
 
 /// 主窗口的默认 label（创建时会在后面加序号，见 `create_main_window`）。
-const MAIN_LABEL: &str = "main";
+pub(crate) const MAIN_LABEL: &str = "main";
 
 /// `Ctrl+/` 弹出的前端包选择窗口 label。
 const FRONTEND_SWITCHER_LABEL: &str = "frontend-switcher";
@@ -786,7 +786,7 @@ pub fn run() {
             commands::implementation::select_instance,
             // 启动
             commands::launch::launch_game,
-            commands::implementation::launch_to_server,
+            commands::launch::launch_to_server,
             // 服务器
             commands::implementation::save_server,
             commands::implementation::delete_server,

@@ -16,7 +16,7 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 ## 当前演示能力限制
 
-OptiFine、LiteLoader 等加载器的安装和启动、在线登录、`launch_to_server`、服务器探测、存档备份恢复、实例卸载/克隆/导出、内容更新、部分系统交互和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
+OptiFine、LiteLoader 等加载器的安装和启动、在线登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
 
 任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
 
@@ -59,7 +59,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
 | `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线账号。提交后返回会话与准备任务 ID |
-| `launch_to_server` | `instanceId`, `accountId`, `serverAddress` | `LaunchAcceptedInfo` | 接受直连启动；演示后端返回 `UNSUPPORTED` |
+| `launch_to_server` | `instanceId`, `accountId`, `serverAddress` | `LaunchAcceptedInfo` | 按指定服务器地址直连启动实例，临时覆盖该次启动的目标服务器地址 |
 
 ### 服务器
 
@@ -210,4 +210,4 @@ Rust 侧已接入原生文件和目录选择器。两条命令都接受可选的
 | --- | --- |
 | `pick_file` | 选择 Java、皮肤、整合包、本地导入文件 |
 | `pick_folder` | 在桌面端选择游戏目录、下载目录 |
-| `open_folder` | 当前返回提示，后续调用系统文件管理器 |
+| `open_folder` | 在桌面端打开对应本地目录（`root`/`config`/`mods`/`saves`/`screenshots`/`version`） |

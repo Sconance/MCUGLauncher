@@ -42,6 +42,17 @@ pub(crate) struct LauncherConfig {
     /// 窗口级「强制切回官方前端包」快捷键（默认 `Ctrl+Alt+C`）。
     #[serde(default = "default_escape_shortcut")]
     pub escape_shortcut: String,
+    /// 社区身份密钥。不参与鉴权，只用于在社区内容里署名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_key: Option<String>,
+    /// 本机管理员密钥。首次校验成功即写入，之后必须完全一致。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_key: Option<String>,
+    /// 离线账号使用的本地皮肤 PNG 绝对路径。`None` 表示用默认皮肤。
+    ///
+    /// 只影响离线账号：正版与 MUA 的皮肤来自认证站，不能在这里覆盖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_skin: Option<String>,
 }
 
 impl Default for LauncherConfig {
@@ -61,6 +72,9 @@ impl Default for LauncherConfig {
             frontend: None,
             escape_shortcut_enabled: false,
             escape_shortcut: default_escape_shortcut(),
+            community_key: None,
+            admin_key: None,
+            offline_skin: None,
         }
     }
 }

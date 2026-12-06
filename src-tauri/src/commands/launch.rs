@@ -3,9 +3,6 @@
 //! 启动请求显式绑定 `instanceId` 与 `accountId`，返回值只表示请求已接受；
 //! 真实进程生命周期由游戏会话资源和准备任务资源报告。
 
-#[allow(unused_imports)]
-pub use super::implementation::launch_to_server;
-
 use std::{
     fs, io,
     path::PathBuf,
@@ -71,6 +68,47 @@ pub fn launch_game(
     instance_id: String,
     account_id: String,
 ) -> Result<LaunchAcceptedInfo, ApiError> {
+    start_launch(app, backend, instance_id, account_id, None)
+}
+
+/// 使用指定实例直连服务器启动。
+///
+/// 与 `launch_game` 走同一条编排，只是把服务器地址塞进 `LaunchSettings.server`——
+/// 参数拼装（`--quickPlayMultiplayer` / `--server` + `--port`）由
+/// `core::game_launch` 按版本决定，这里不重复实现。
+///
+/// 地址只做"非空 + 能拆出主机名"的校验：端口不合法时 `game_launch` 会退回
+/// `--server <整串>`，让客户端自己报错，比在这里猜更可靠。
+#[tauri::command]
+pub fn launch_to_server(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    instance_id: String,
+    account_id: String,
+    server_address: String,
+) -> Result<LaunchAcceptedInfo, ApiError> {
+    let address = server_address.trim();
+    if address.is_empty() {
+        return Err(ApiError::validation(
+            "服务器地址为空。",
+            "serverAddress",
+            "请填写要连接的服务器地址。",
+        ));
+    }
+    start_launch(app, backend, instance_id, account_id, Some(address))
+}
+
+/// `launch_game` 与 `launch_to_server` 共用的启动编排。
+///
+/// `server` 为 `Some` 时覆盖实例设置里的服务器地址；`None` 表示按实例设置启动
+/// （可能本来就是直连，也可能是普通启动）。
+fn start_launch(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    instance_id: String,
+    account_id: String,
+    server: Option<&str>,
+) -> Result<LaunchAcceptedInfo, ApiError> {
     let mut data = backend.data.lock().unwrap();
     let instance = data
         .state
@@ -117,7 +155,14 @@ pub fn launch_game(
         task_id: task_id.clone(),
         instance: PathBuf::from(path),
         name: instance.name.clone(),
-        settings: launch_options::resolve(backend.config_dir(), &instance_id, &data.state.config).0,
+        settings: {
+            let mut settings =
+                launch_options::resolve(backend.config_dir(), &instance_id, &data.state.config).0;
+            if let Some(address) = server {
+                settings.server = address.to_string();
+            }
+            settings
+        },
         player,
     };
     let now = timestamp();
