@@ -17,7 +17,7 @@
 
 ## 待接通
 
-- 能力清单剩余 19 项未实现。[`save_launch_options` 接通报告](2026-12-02-launch-options.md)
+- 能力清单剩余 12 项未实现。[`save_launch_options` 接通报告](2026-12-02-launch-options.md)；本轮接通的 7 项见[服务器探测与系统命令报告](2026-12-06-server-ping-and-system-commands.md)。
 - **加载器与登录。** OptiFine、LiteLoader 等加载器的安装和启动，Minecraft 1.20.1 的旧版 NeoForge 安装，在线账号认证和独立的 `launch_to_server` 命令。
 - **实例与模组管理。** 实例卸载、克隆和导出仍待接通。实例内安装、读取与管理已实现。Windows 已编译验证（65 项测试通过），Linux 实机仍待验证。[实例模组管理报告](2026-11-29-instance-mod-management.md)
 - **维护功能。** 整合包页面入口、其他整合包格式、整合包可选文件选择、内容更新、存档备份与恢复，以及任务重启恢复。

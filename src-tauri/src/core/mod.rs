@@ -1,5 +1,6 @@
 //! 启动器核心业务逻辑。
 
+pub mod data_source_probe;
 pub mod file_download;
 pub(crate) mod forge;
 pub mod game_launch;
@@ -14,6 +15,7 @@ pub mod mod_sources;
 pub(crate) mod modrinth_pack;
 pub mod neoforge;
 pub(crate) mod paths;
+pub mod server_ping;
 pub mod vanilla_download;
 pub mod vanilla_install;
 pub mod wiki_themes;

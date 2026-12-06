@@ -35,27 +35,27 @@ pub const METHODS: &[&str] = &[
     "ping_server",
     // 账号
     "read_avatar",
+    "set_offline_skin",
     "start_login",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
     "select_account",
     "forget_account",
-    "set_offline_skin",
     // 设置与系统
     "save_settings",
     "remove_game_root",
     "scan_java",
     "save_custom_sources",
     "use_data_sources",
+    "read_log",
+    "get_system_info",
+    "pick_file",
+    "pick_folder",
     "test_data_source",
     "reset_window",
     "open_folder",
-    "read_log",
-    "get_system_info",
     "verify_key",
-    "pick_file",
-    "pick_folder",
     // 存档
     "list_save_backups",
     "backup_saves",
@@ -99,17 +99,10 @@ pub const METHODS: &[&str] = &[
 /// 演示后端里明确返回 `UNSUPPORTED` 的命令。真实内核接入后逐条删掉即可，
 /// `capabilities` 会随之自动变成 `true`。
 const DEMO_UNSUPPORTED: &[&str] = &[
-    "launch_to_server",
-    "ping_server",
     "start_login",
-    "set_offline_skin",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
-    "test_data_source",
-    "reset_window",
-    "open_folder",
-    "verify_key",
     "backup_saves",
     "restore_save",
     "apply_uninstall",
@@ -249,7 +242,9 @@ mod tests {
     #[test]
     fn manifest_only_lists_real_methods() {
         assert_eq!(METHODS.len(), 68);
-        assert_eq!(DEMO_UNSUPPORTED.len(), 19);
+        // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
+        // 数据源测试、窗口重置、目录打开与密钥校验。
+        assert_eq!(DEMO_UNSUPPORTED.len(), 12);
         assert!(METHODS.contains(&"save_launch_options"));
         assert!(!DEMO_UNSUPPORTED.contains(&"save_launch_options"));
     }
