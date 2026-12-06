@@ -164,7 +164,11 @@ impl Data {
         self.state.version_groups = catalog.version_groups;
         self.state.mods.clear();
         if self.state.selected_instance_id.as_ref().is_some_and(|id| {
-            !self.state.instances.iter().any(|instance| &instance.id == id)
+            !self
+                .state
+                .instances
+                .iter()
+                .any(|instance| &instance.id == id)
         }) {
             self.state.selected_instance_id = None;
             self.touch(StateResource::Overview);
@@ -274,7 +278,11 @@ impl Data {
             expires_at: expires_at.format(&Rfc3339).unwrap_or_default(),
             name: instance.display_name,
             notice: "执行前会再次检查目标实例及修订号。".into(),
-            paths: vec![format!("{}/versions/{}", self.state.config.root(), instance.name)],
+            paths: vec![format!(
+                "{}/versions/{}",
+                self.state.config.root(),
+                instance.name
+            )],
             shared: false,
         })
     }
@@ -328,87 +336,6 @@ impl Data {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn state_revision_changes_only_after_mutation() {
-        let mut data = Data::demo();
-        let first = data.revisions.settings;
-        data.mutating_snapshot(&[StateResource::Settings]);
-        assert_eq!(data.revisions.settings, first + 1);
-        assert_eq!(data.revisions.overview, 1);
-        assert_eq!(data.revisions.tasks, 1);
-        assert_eq!(
-            data.ensure_settings_revision(first).unwrap_err().code,
-            "CONFLICT"
-        );
-
-        data.touch(StateResource::Tasks);
-        assert_eq!(data.revisions.tasks, 2);
-        assert_eq!(data.revisions.settings, first + 1);
-    }
-
-    #[test]
-    fn accounts_are_selected_and_removed_by_stable_id() {
-        let mut data = Data::demo();
-        assert_eq!(
-            data.select_account("account-demo-offline").unwrap().kind,
-            "offline"
-        );
-        assert_eq!(
-            data.state.active_account_id.as_deref(),
-            Some("account-demo-offline")
-        );
-        assert_eq!(
-            data.select_account("missing").unwrap_err().code,
-            "NOT_FOUND"
-        );
-
-        data.select_account("account-demo-microsoft").unwrap();
-        let fallback = data.forget_account("account-demo-microsoft").unwrap();
-        assert_eq!(fallback.id, "account-demo-offline");
-        assert_eq!(
-            data.state.active_account_id.as_deref(),
-            Some("account-demo-offline")
-        );
-        assert!(data.forget_account("account-demo-offline").is_err());
-    }
-
-    #[test]
-    fn operation_plans_expire_and_detect_target_changes() {
-        let mut data = Data::demo();
-        let valid = data
-            .create_uninstall_plan("instance-mcug-1211", Duration::minutes(10))
-            .unwrap();
-        assert_eq!(
-            data.validate_plan(&valid.plan_id, "uninstall", data.revisions.instances)
-                .unwrap()
-                .target_id,
-            valid.target_id
-        );
-
-        data.revisions.instances = data.revisions.instances.saturating_add(1);
-        assert_eq!(
-            data.validate_plan(&valid.plan_id, "uninstall", data.revisions.instances)
-                .unwrap_err()
-                .code,
-            "CONFLICT"
-        );
-
-        let expired = data
-            .create_uninstall_plan("instance-mcug-1211", Duration::seconds(-1))
-            .unwrap();
-        assert_eq!(
-            data.validate_plan(&expired.plan_id, "uninstall", data.revisions.instances)
-                .unwrap_err()
-                .code,
-            "PLAN_EXPIRED"
-        );
-    }
-}
-
 pub fn avatar_for(player: &str, account: &str) -> AvatarInfo {
     let label = match account {
         "microsoft" => "正版账号 · 在线验证",
@@ -426,7 +353,10 @@ pub fn avatar_for(player: &str, account: &str) -> AvatarInfo {
 
 fn demo_state() -> BackendState {
     let mut config = LauncherConfig::default();
-    config.game_roots = vec!["D:/Games/Minecraft/MCUG".into(), "E:/Minecraft/Backup".into()];
+    config.game_roots = vec![
+        "D:/Games/Minecraft/MCUG".into(),
+        "E:/Minecraft/Backup".into(),
+    ];
     config.java = "C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot/bin/javaw.exe".into();
     BackendState {
         app_version: "0.22.3".into(),
@@ -751,9 +681,11 @@ fn demo_content() -> Vec<ContentItem> {
             "现代渲染引擎，显著提升帧率并减少卡顿。",
             "CaffeineMC",
             "38.2M",
-            &["客户端", "优化"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &["fabric", "neoforge"],
+            ContentCompatibility {
+                tags: &["客户端", "优化"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &["fabric", "neoforge"],
+            },
         ),
         content(
             "mod",
@@ -762,9 +694,11 @@ fn demo_content() -> Vec<ContentItem> {
             "让 Fabric / NeoForge 实例加载光影包的光影加载器模组。",
             "IrisTeam",
             "12.7M",
-            &["客户端", "优化"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &["fabric", "neoforge"],
+            ContentCompatibility {
+                tags: &["客户端", "优化"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &["fabric", "neoforge"],
+            },
         ),
         content(
             "mod",
@@ -773,9 +707,11 @@ fn demo_content() -> Vec<ContentItem> {
             "以旋转动力为核心的机械自动化模组。",
             "simibubi",
             "21.4M",
-            &["客户端或服务端", "科技", "自动化"],
-            &["1.21.1", "1.20.1"],
-            &["forge", "neoforge", "fabric"],
+            ContentCompatibility {
+                tags: &["客户端或服务端", "科技", "自动化"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["forge", "neoforge", "fabric"],
+            },
         ),
         content(
             "mod",
@@ -784,9 +720,11 @@ fn demo_content() -> Vec<ContentItem> {
             "查看物品配方与用途。",
             "mezz",
             "45.1M",
-            &["客户端或服务端", "工具", "库"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &["forge", "neoforge", "fabric"],
+            ContentCompatibility {
+                tags: &["客户端或服务端", "工具", "库"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &["forge", "neoforge", "fabric"],
+            },
         ),
         content(
             "mod",
@@ -795,9 +733,11 @@ fn demo_content() -> Vec<ContentItem> {
             "服务端与客户端通用性能优化。",
             "CaffeineMC",
             "9.8M",
-            &["客户端或服务端", "优化"],
-            &["1.21.1", "1.20.1"],
-            &["fabric", "quilt"],
+            ContentCompatibility {
+                tags: &["客户端或服务端", "优化"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["fabric", "quilt"],
+            },
         ),
         content(
             "mod",
@@ -806,9 +746,11 @@ fn demo_content() -> Vec<ContentItem> {
             "超过 100 种新生物群系的地形扩展。",
             "Starmute",
             "6.3M",
-            &["客户端或服务端", "世界生成", "冒险"],
-            &["1.21.1", "1.20.1"],
-            &["fabric", "forge", "neoforge"],
+            ContentCompatibility {
+                tags: &["客户端或服务端", "世界生成", "冒险"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["fabric", "forge", "neoforge"],
+            },
         ),
         // ---------- 整合包 ----------
         content(
@@ -818,9 +760,11 @@ fn demo_content() -> Vec<ContentItem> {
             "以性能优化为主的轻量整合包，装好即用。",
             "Robotkoer",
             "8.1M",
-            &["客户端", "优化"],
-            &["1.21.1", "1.20.1"],
-            &["fabric"],
+            ContentCompatibility {
+                tags: &["客户端", "优化"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["fabric"],
+            },
         ),
         content(
             "modpack",
@@ -829,9 +773,11 @@ fn demo_content() -> Vec<ContentItem> {
             "包罗万象的大型科技与魔法整合包。",
             "ATMTeam",
             "4.6M",
-            &["客户端或服务端", "科技", "冒险"],
-            &["1.21.1"],
-            &["neoforge"],
+            ContentCompatibility {
+                tags: &["客户端或服务端", "科技", "冒险"],
+                game_versions: &["1.21.1"],
+                loaders: &["neoforge"],
+            },
         ),
         // ---------- 资源包 ----------
         content(
@@ -841,9 +787,11 @@ fn demo_content() -> Vec<ContentItem> {
             "原版材质的 32× 高分辨率重制。",
             "Faithful Team",
             "26.9M",
-            &["原版风格", "高清"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &[],
+            ContentCompatibility {
+                tags: &["原版风格", "高清"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &[],
+            },
         ),
         content(
             "resourcepack",
@@ -852,9 +800,11 @@ fn demo_content() -> Vec<ContentItem> {
             "保留原版配色与手感的高清材质包。",
             "Yuruze",
             "5.4M",
-            &["原版风格"],
-            &["1.21.1", "1.20.1"],
-            &[],
+            ContentCompatibility {
+                tags: &["原版风格"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &[],
+            },
         ),
         // ---------- 光影包 ----------
         content(
@@ -864,9 +814,11 @@ fn demo_content() -> Vec<ContentItem> {
             "画质与性能平衡的通用光影，日夜与天气表现完整。",
             "EminGT",
             "19.3M",
-            &["均衡", "Iris", "OptiFine"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &["iris", "optifine"],
+            ContentCompatibility {
+                tags: &["均衡", "Iris", "OptiFine"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &["iris", "optifine"],
+            },
         ),
         content(
             "shader",
@@ -875,9 +827,11 @@ fn demo_content() -> Vec<ContentItem> {
             "色彩浓郁、光照柔和的老牌光影。",
             "CaptTatsu",
             "14.2M",
-            &["写实", "Iris", "OptiFine"],
-            &["1.21.1", "1.20.1"],
-            &["iris", "optifine"],
+            ContentCompatibility {
+                tags: &["写实", "Iris", "OptiFine"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["iris", "optifine"],
+            },
         ),
         content(
             "shader",
@@ -886,9 +840,11 @@ fn demo_content() -> Vec<ContentItem> {
             "以体积光和大气散射见长，只走 Iris。",
             "SixthSurge",
             "6.8M",
-            &["写实", "Iris"],
-            &["1.21.1", "1.20.1"],
-            &["iris"],
+            ContentCompatibility {
+                tags: &["写实", "Iris"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["iris"],
+            },
         ),
         content(
             "shader",
@@ -897,9 +853,11 @@ fn demo_content() -> Vec<ContentItem> {
             "经典写实光影，依赖 OptiFine 的光照特性。",
             "Sonic Ether",
             "11.5M",
-            &["写实", "OptiFine"],
-            &["1.21.1", "1.20.1"],
-            &["optifine"],
+            ContentCompatibility {
+                tags: &["写实", "OptiFine"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &["optifine"],
+            },
         ),
         // ---------- 数据包 ----------
         content(
@@ -909,9 +867,11 @@ fn demo_content() -> Vec<ContentItem> {
             "把下界改造成全新维度的结构数据包。",
             "Starmute",
             "3.2M",
-            &["世界生成", "冒险"],
-            &["1.21.1", "1.20.1"],
-            &[],
+            ContentCompatibility {
+                tags: &["世界生成", "冒险"],
+                game_versions: &["1.21.1", "1.20.1"],
+                loaders: &[],
+            },
         ),
         content(
             "datapack",
@@ -920,11 +880,19 @@ fn demo_content() -> Vec<ContentItem> {
             "大量可自由组合的原版机制微调。",
             "Vanilla Tweaks",
             "7.7M",
-            &["工具", "原版"],
-            &["1.21.1", "1.20.6", "1.20.1"],
-            &[],
+            ContentCompatibility {
+                tags: &["工具", "原版"],
+                game_versions: &["1.21.1", "1.20.6", "1.20.1"],
+                loaders: &[],
+            },
         ),
     ]
+}
+
+struct ContentCompatibility<'a> {
+    tags: &'a [&'a str],
+    game_versions: &'a [&'a str],
+    loaders: &'a [&'a str],
 }
 
 fn content(
@@ -934,9 +902,11 @@ fn content(
     description: &str,
     author: &str,
     downloads: &str,
-    tags: &[&str],
-    game_versions: &[&str],
-    loaders: &[&str],
+    ContentCompatibility {
+        tags,
+        game_versions,
+        loaders,
+    }: ContentCompatibility<'_>,
 ) -> ContentItem {
     ContentItem {
         id: id.into(),
@@ -949,5 +919,86 @@ fn content(
         tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
         game_versions: game_versions.iter().map(|v| (*v).to_string()).collect(),
         loaders: loaders.iter().map(|v| (*v).to_string()).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_revision_changes_only_after_mutation() {
+        let mut data = Data::demo();
+        let first = data.revisions.settings;
+        data.mutating_snapshot(&[StateResource::Settings]);
+        assert_eq!(data.revisions.settings, first + 1);
+        assert_eq!(data.revisions.overview, 1);
+        assert_eq!(data.revisions.tasks, 1);
+        assert_eq!(
+            data.ensure_settings_revision(first).unwrap_err().code,
+            "CONFLICT"
+        );
+
+        data.touch(StateResource::Tasks);
+        assert_eq!(data.revisions.tasks, 2);
+        assert_eq!(data.revisions.settings, first + 1);
+    }
+
+    #[test]
+    fn accounts_are_selected_and_removed_by_stable_id() {
+        let mut data = Data::demo();
+        assert_eq!(
+            data.select_account("account-demo-offline").unwrap().kind,
+            "offline"
+        );
+        assert_eq!(
+            data.state.active_account_id.as_deref(),
+            Some("account-demo-offline")
+        );
+        assert_eq!(
+            data.select_account("missing").unwrap_err().code,
+            "NOT_FOUND"
+        );
+
+        data.select_account("account-demo-microsoft").unwrap();
+        let fallback = data.forget_account("account-demo-microsoft").unwrap();
+        assert_eq!(fallback.id, "account-demo-offline");
+        assert_eq!(
+            data.state.active_account_id.as_deref(),
+            Some("account-demo-offline")
+        );
+        assert!(data.forget_account("account-demo-offline").is_err());
+    }
+
+    #[test]
+    fn operation_plans_expire_and_detect_target_changes() {
+        let mut data = Data::demo();
+        let valid = data
+            .create_uninstall_plan("instance-mcug-1211", Duration::minutes(10))
+            .unwrap();
+        assert_eq!(
+            data.validate_plan(&valid.plan_id, "uninstall", data.revisions.instances)
+                .unwrap()
+                .target_id,
+            valid.target_id
+        );
+
+        data.revisions.instances = data.revisions.instances.saturating_add(1);
+        assert_eq!(
+            data.validate_plan(&valid.plan_id, "uninstall", data.revisions.instances)
+                .unwrap_err()
+                .code,
+            "CONFLICT"
+        );
+
+        let expired = data
+            .create_uninstall_plan("instance-mcug-1211", Duration::seconds(-1))
+            .unwrap();
+        assert_eq!(
+            data.validate_plan(&expired.plan_id, "uninstall", data.revisions.instances)
+                .unwrap_err()
+                .code,
+            "PLAN_EXPIRED"
+        );
     }
 }

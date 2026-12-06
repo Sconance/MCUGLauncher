@@ -313,10 +313,10 @@ pub(super) fn ensure_base(
                 progress,
             )
         });
-        if let Err(error) = result {
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
+        if let Err(error) = result
+            && error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(error);
         }
     }
     Ok(base)

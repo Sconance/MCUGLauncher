@@ -16,7 +16,7 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 ## 当前演示能力限制
 
-OptiFine、LiteLoader 等加载器的安装和启动、在线登录、直连服务器启动、服务器探测、存档备份恢复、实例卸载/克隆/导出、内容更新、部分系统交互和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
+OptiFine、LiteLoader 等加载器的安装和启动、在线登录、`launch_to_server`、服务器探测、存档备份恢复、实例卸载/克隆/导出、内容更新、部分系统交互和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
 
 任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
 
@@ -163,10 +163,16 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；演示后端返回 `UNSUPPORTED` |
 | `toggle_mod` | `instanceId`, `modId`, `enabled` | `SavedInfo` | 按扫描返回的模组 ID 在 `.jar` 与 `.jar.disabled` 之间重命名，返回刷新键和操作后 ID |
 | `delete_mod` | `instanceId`, `modId` | `SavedInfo` | 删除磁盘文件，返回刷新键和已删除的 ID |
-| `read_launch_options` | `instanceId`, `requestId?` | `LaunchOptionsInfo` | 读取实例启动设置 |
-| `save_launch_options` | `token`, `instanceId`, `displayName`, `settings`, `inherit?` | `SavedInfo` | 演示后端返回 `UNSUPPORTED`，不会改写全局设置 |
+| `read_launch_options` | `instanceId`, `requestId?` | `LaunchOptionsInfo` | 返回实例覆盖或当前全局默认值。继承时 `inherited=true` |
+| `save_launch_options` | `token`, `instanceId`, `displayName`, `settings`, `inherit?` | `SavedInfo` | 保存整个实例覆盖，或在 `inherit=true` 时删除覆盖。返回 `instanceLaunchSettings(instanceId)` 刷新键 |
 
 查询和管理均要求实例已登记且版本目录存在。缺少 `mods/` 视为空列表，扫描时读取 JAR 元数据，无法读取时使用文件名。同一文件名的 ID 在重复扫描中保持稳定，重命名后的 ID 随 `SavedInfo.entityIds` 返回。重复设置当前启用状态成功。无效 ID 或不安全路径返回 `VALIDATION_ERROR`，实例或目标文件不存在返回 `NOT_FOUND`，切换目的文件已存在返回 `CONFLICT`，其他文件系统错误返回 `IO_ERROR`。成功的磁盘变更更新 `instanceMods` 修订号。读取刷新后的资源快照时重新扫描磁盘。
+
+实例启动选项保存到 `<config_dir>/launch-options.json`，与 `mcuglauncher.conf.json` 同目录。覆盖以实例 ID 为键，使用同目录临时文件原子替换。文件缺失、无法读取或损坏时，读取和游戏启动沿用全局默认。读取返回稳定的 `launch-{instanceId}` 令牌，回显 `requestId`（省略时使用实例 ID），并优先使用实例清单中的显示名。保存请求继续接收 `displayName`，实例名由实例清单管理。
+
+保存要求实例存在且令牌匹配。空实例 ID、令牌错误、数值越界和 JVM 参数引号未闭合返回 `VALIDATION_ERROR`，实例不存在返回 `NOT_FOUND`，读写失败返回 `IO_ERROR`。省略 `inherit` 等同于 `false`。启用继承时仅删除该实例的覆盖，全局配置独立保存。
+
+`launch_game` 使用有效设置选择 Java、配置最大堆内存和窗口尺寸，以及追加 JVM 参数。启用全屏时传入 `--fullscreen`。启用自动中文时更新游戏目录的 `options.txt` 语言项，关闭时沿用该文件当前的语言。同游戏目录的实例共用此文件。非空 `server` 启动时传入旧版 `--server`（指定端口时另传 `--port`）或新版 `--quickPlayMultiplayer`。`windowTitle` 与 `autoMemory` 可保存和读取，运行时分别沿用游戏原标题和指定的 `ramMb`。
 
 ### 社区
 

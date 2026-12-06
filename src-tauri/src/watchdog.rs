@@ -13,15 +13,15 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use tauri::{AppHandle, Manager};
 
-use crate::{frontend::Frontend, MAIN_LABEL};
+use crate::{MAIN_LABEL, frontend::Frontend};
 
 const BOOT_PENDING_FILE: &str = "frontend_boot.pending";
 const UNRESPONSIVE_FILE: &str = "frontend_unresponsive.pending";
@@ -183,7 +183,9 @@ impl FrontendWatchdog {
         if let Err(error) = fs::write(self.unresponsive_marker_path(), &label) {
             eprintln!("[mcugl] 写入前端无响应标记失败：{error}");
         } else {
-            eprintln!("[mcugl] 检测到第三方前端（{label}）聚焦状态下长时间无响应，已记录自动回退标记");
+            eprintln!(
+                "[mcugl] 检测到第三方前端（{label}）聚焦状态下长时间无响应，已记录自动回退标记"
+            );
         }
     }
 }
@@ -209,12 +211,9 @@ pub(crate) fn spawn_monitor(app: AppHandle) {
                 }
 
                 // 仅当主窗口处于聚焦状态时检查心跳，避免最小化/后台节流或休眠误判。
-                let main_focused = app
-                    .webview_windows()
-                    .iter()
-                    .any(|(label, window)| {
-                        label.starts_with(MAIN_LABEL) && window.is_focused().unwrap_or(false)
-                    });
+                let main_focused = app.webview_windows().iter().any(|(label, window)| {
+                    label.starts_with(MAIN_LABEL) && window.is_focused().unwrap_or(false)
+                });
                 if !main_focused {
                     missed_ticks = 0;
                     last_seq = watchdog.heartbeat_seq.load(Ordering::Relaxed);

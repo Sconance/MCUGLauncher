@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
@@ -72,11 +72,16 @@ pub struct LaunchOptions<'a> {
     pub ram_mb: u32,
     pub width: u32,
     pub height: u32,
+    pub jvm_arguments: &'a str,
+    pub server: &'a str,
+    pub full_screen: bool,
+    pub auto_chinese: bool,
 }
 
 pub struct PreparedLaunch {
     command: Command,
     natives: TempDir,
+    language: Option<&'static str>,
 }
 
 /// 从游戏日志识别渲染线程或原生图形库已开始初始化。
@@ -114,6 +119,9 @@ impl PreparedLaunch {
             .create_new(true)
             .open(log_path)?;
         let stderr = log.try_clone()?;
+        if let Some(language) = self.language {
+            set_language(self.command.get_current_dir().unwrap(), language)?;
+        }
         let child = self
             .command
             .stdin(Stdio::null())
@@ -128,6 +136,7 @@ pub(crate) fn prepare_launch(
     version: &VersionProfile,
     options: LaunchOptions<'_>,
 ) -> io::Result<PreparedLaunch> {
+    let extra_jvm = parse_jvm_arguments(options.jvm_arguments)?;
     let platform = if cfg!(target_os = "macos") {
         "osx"
     } else {
@@ -235,21 +244,14 @@ pub(crate) fn prepare_launch(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    if let Some(args) = &version.arguments {
+    let mut game_args = if let Some(args) = &version.arguments {
         let mut jvm = resolve_arguments(&args.jvm, platform, options.java, &fields)?;
         if version.inherits && version.main_class == "cpw.mods.bootstraplauncher.BootstrapLauncher"
         {
             ignore_inherited_client(&mut jvm, &version.jar);
         }
-        command
-            .args(jvm)
-            .arg(&version.main_class)
-            .args(resolve_arguments(
-                &args.game,
-                platform,
-                options.java,
-                &fields,
-            )?);
+        command.args(jvm).args(extra_jvm).arg(&version.main_class);
+        resolve_arguments(&args.game, platform, options.java, &fields)?
     } else {
         let mut native_path = OsString::from("-Djava.library.path=");
         native_path.push(natives.path());
@@ -257,16 +259,241 @@ pub(crate) fn prepare_launch(
             .arg(native_path)
             .arg("-cp")
             .arg(fields.remove("classpath").unwrap())
+            .args(extra_jvm)
             .arg(&version.main_class);
         let args = version
             .minecraft_arguments
             .as_deref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "版本缺少游戏启动参数。"))?;
-        for arg in args.split_whitespace() {
-            command.arg(replace_fields(arg, &fields)?);
+        args.split_whitespace()
+            .map(|arg| replace_fields(arg, &fields))
+            .collect::<io::Result<_>>()?
+    };
+    append_game_options(&mut game_args, &options, has_quick_play(version));
+    command.args(game_args);
+    let legacy_language = version
+        .jar
+        .strip_prefix("1.")
+        .and_then(|version| version.split('.').next())
+        .and_then(|minor| minor.parse::<u32>().ok())
+        .is_some_and(|minor| minor <= 10);
+    let language = options
+        .auto_chinese
+        .then_some(if legacy_language { "zh_CN" } else { "zh_cn" });
+    Ok(PreparedLaunch {
+        command,
+        natives,
+        language,
+    })
+}
+
+/// Split arguments without going through a shell. Preserve Windows path separators.
+pub(crate) fn parse_jvm_arguments(input: &str) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut arg = String::new();
+    let mut quote = None;
+    for ch in input.chars() {
+        match (quote, ch) {
+            (_, '\0') => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "参数包含空字符。",
+                ));
+            }
+            (Some(delimiter), ch) if ch == delimiter => quote = None,
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, ch) if ch.is_whitespace() => {
+                if !arg.is_empty() {
+                    args.push(std::mem::take(&mut arg));
+                }
+            }
+            _ => arg.push(ch),
         }
     }
-    Ok(PreparedLaunch { command, natives })
+    if quote.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "参数包含未闭合的引号。",
+        ));
+    }
+    if !arg.is_empty() {
+        args.push(arg);
+    }
+    Ok(args)
+}
+
+fn has_quick_play(version: &VersionProfile) -> bool {
+    version.arguments.as_ref().is_some_and(|arguments| {
+        arguments.game.iter().any(|argument| {
+            matches!(argument, Argument::Conditional { rules, .. } if rules.iter().any(
+                |rule| rule.features.get("is_quick_play_multiplayer") == Some(&true)
+            ))
+        })
+    })
+}
+
+fn append_game_options(args: &mut Vec<OsString>, options: &LaunchOptions<'_>, quick_play: bool) {
+    for (flag, value) in [("--width", options.width), ("--height", options.height)] {
+        if !args.iter().any(|arg| arg == flag) {
+            args.extend([flag.into(), value.to_string().into()]);
+        }
+    }
+    if options.full_screen && !args.iter().any(|arg| arg == "--fullscreen") {
+        args.push("--fullscreen".into());
+    }
+    let server = options.server.trim();
+    if server.is_empty() {
+        return;
+    }
+    if quick_play {
+        args.extend(["--quickPlayMultiplayer".into(), server.into()]);
+    } else {
+        let address = server.rsplit_once(':').filter(|(host, port)| {
+            (!host.contains(':') || host.ends_with(']')) && port.parse::<u16>().is_ok()
+        });
+        let host = address.map_or(server, |(host, _)| host);
+        args.extend(["--server".into(), host.into()]);
+        if let Some((_, port)) = address {
+            args.extend(["--port".into(), port.into()]);
+        }
+    }
+}
+
+fn set_language(root: &Path, language: &str) -> io::Result<()> {
+    let path = root.join("options.txt");
+    let original = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let line_ending = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut updated = String::with_capacity(original.len() + 16);
+    for line in original.split_inclusive('\n') {
+        if !line.starts_with("lang:") {
+            updated.push_str(line);
+        }
+    }
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push_str(line_ending);
+    }
+    updated.push_str("lang:");
+    updated.push_str(language);
+    updated.push_str(line_ending);
+    if updated == original {
+        return Ok(());
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(root)?;
+    temporary.write_all(updated.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+
+    #[test]
+    fn split_jvm_arguments_preserves_spaces_and_windows_paths() {
+        assert_eq!(
+            parse_jvm_arguments(r#"-ea -Dfolder="C:\Game Data\cache" '-Dlabel=two words'"#)
+                .unwrap(),
+            ["-ea", r"-Dfolder=C:\Game Data\cache", "-Dlabel=two words"]
+        );
+        assert!(parse_jvm_arguments(r#"-Dfolder="unclosed"#).is_err());
+    }
+
+    #[test]
+    fn language_update_preserves_unrelated_options() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join("options.txt");
+        fs::write(&path, "version:1\r\nlang:en_us\r\nfullscreen:false\r\n").unwrap();
+        set_language(root.path(), "zh_cn").unwrap();
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "version:1\r\nfullscreen:false\r\nlang:zh_cn\r\n"
+        );
+    }
+
+    #[test]
+    fn prepared_command_uses_instance_options_for_legacy_and_quick_play() {
+        let root = TempDir::new().unwrap();
+        let versions = root.path().join("versions");
+        let indexes = root.path().join("assets").join("indexes");
+        fs::create_dir_all(&indexes).unwrap();
+        fs::write(indexes.join("legacy.json"), r#"{"objects":{}}"#).unwrap();
+        let java = JavaRuntime {
+            executable: root.path().join("custom-java"),
+            major: 21,
+            arch: "x86_64".into(),
+            vendor: String::new(),
+            os_version: String::new(),
+        };
+        let player = offline_profile("Player").unwrap();
+        for (id, metadata, connection_args) in [
+            (
+                "1.19.4",
+                serde_json::json!({"minecraftArguments": "--username ${auth_player_name}"}),
+                vec!["--server", "example.org", "--port", "25566"],
+            ),
+            (
+                "1.20.1",
+                serde_json::json!({"arguments": {"game": [{
+                    "rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}],
+                    "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]
+                }]}}),
+                vec!["--quickPlayMultiplayer", "example.org:25566"],
+            ),
+        ] {
+            let version_dir = versions.join(id);
+            fs::create_dir_all(&version_dir).unwrap();
+            let mut metadata = metadata;
+            metadata["id"] = id.into();
+            metadata["mainClass"] = "example.Main".into();
+            fs::write(version_dir.join(format!("{id}.json")), metadata.to_string()).unwrap();
+            fs::write(version_dir.join(format!("{id}.jar")), b"").unwrap();
+            let version = VersionProfile::resolve(&versions, id).unwrap();
+            let prepared = prepare_launch(
+                &version,
+                LaunchOptions {
+                    root: root.path(),
+                    version_dir: &version_dir,
+                    java: &java,
+                    player: &player,
+                    ram_mb: 4096,
+                    width: 1280,
+                    height: 720,
+                    jvm_arguments: r#"-Dlabel="two words""#,
+                    server: "example.org:25566",
+                    full_screen: true,
+                    auto_chinese: true,
+                },
+            )
+            .unwrap();
+            let args: Vec<_> = prepared
+                .command
+                .get_args()
+                .map(|arg| arg.to_str().unwrap())
+                .collect();
+            assert_eq!(prepared.command.get_program(), java.executable.as_os_str());
+            assert!(args.contains(&"-Xmx4096M"));
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["-Dlabel=two words", "example.Main"])
+            );
+            assert!(
+                args.windows(4)
+                    .any(|pair| pair == ["--width", "1280", "--height", "720"])
+            );
+            assert!(args.contains(&"--fullscreen"));
+            assert!(args.ends_with(&connection_args));
+            assert_eq!(prepared.language, Some("zh_cn"));
+        }
+    }
 }
 
 fn launch_libraries<'a>(

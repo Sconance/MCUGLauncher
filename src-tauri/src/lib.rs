@@ -3,6 +3,7 @@ pub mod core;
 mod demo;
 mod frontend;
 mod frontends;
+mod launch_options;
 mod launcher_config;
 mod local_instances;
 mod model;
@@ -43,8 +44,8 @@ static ACTIVE_WEBVIEW_PROFILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// 2. 可配置的窗口级强制切回官方前端包快捷键（默认关闭，键位可调）；
 /// 3. 首屏双帧确认与聚焦心跳上报（供看门狗实现卡死后重启自动退回官方包）。
 fn build_host_init_script(escape_enabled: bool, escape_shortcut: &str) -> String {
-    let shortcut_json = serde_json::to_string(escape_shortcut)
-        .unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
+    let shortcut_json =
+        serde_json::to_string(escape_shortcut).unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
     let enabled_js = if escape_enabled { "true" } else { "false" };
     format!(
         r#"(function(){{
@@ -138,8 +139,8 @@ fn build_host_init_script(escape_enabled: bool, escape_shortcut: &str) -> String
 
 /// 将开发者选项里刚修改的切回快捷键实时同步到所有已打开的主窗口。
 pub(crate) fn sync_escape_shortcut_to_windows(app: &AppHandle, enabled: bool, shortcut: &str) {
-    let shortcut_json = serde_json::to_string(shortcut)
-        .unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
+    let shortcut_json =
+        serde_json::to_string(shortcut).unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
     let enabled_js = if enabled { "true" } else { "false" };
     let script = format!(
         "window.__MCUGL_ESCAPE_SHORTCUT__ = {{ enabled: {enabled_js}, shortcut: {shortcut_json} }};"
@@ -204,6 +205,7 @@ fn build_main_window(
 ///    不受 `%LOCALAPPDATA%` 被策略/沙箱限制的影响）；
 /// 2. `%LOCALAPPDATA%\MCUGLauncher\webview2`（安装版正常走这条）；
 /// 3. 同一父目录下换一个全新名字（避开被占用的旧 profile）。
+///
 /// 主 profile 会重试 3 次（旧浏览器进程通常 1~2 秒内退出）；每步都会打路径和错误。
 fn webview_profile_base(app: &AppHandle) -> PathBuf {
     if let Some(custom) = std::env::var_os("MCUGL_WEBVIEW_PROFILE") {
@@ -558,7 +560,10 @@ pub(crate) fn switch_frontend(app: &AppHandle, next: Option<Frontend>) -> Result
             eprintln!(
                 "[mcugl] 前端已切换：{}",
                 next.as_ref()
-                    .map(|frontend| format!("{} {}", frontend.manifest.name, frontend.manifest.version))
+                    .map(|frontend| format!(
+                        "{} {}",
+                        frontend.manifest.name, frontend.manifest.version
+                    ))
                     .unwrap_or_else(|| "官方前端".to_string())
             );
             Ok(())
@@ -582,8 +587,8 @@ pub fn run() {
     let mut provisional_frontend: Option<Frontend> = None;
     let mut startup_error: Option<String> = None;
     if let Some(package) = frontend::env_package() {
-        let data_dir = explicit_data_dir()
-            .unwrap_or_else(|| std::env::temp_dir().join("MCUGLauncher-dev"));
+        let data_dir =
+            explicit_data_dir().unwrap_or_else(|| std::env::temp_dir().join("MCUGLauncher-dev"));
         match frontends::resolve_dev_package(&data_dir, &package) {
             Ok(frontend) => provisional_frontend = Some(frontend),
             Err(reason) => {

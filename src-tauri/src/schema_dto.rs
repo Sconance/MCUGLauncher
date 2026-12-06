@@ -20,6 +20,9 @@ pub mod generated {
         typify::import_types!(schema = "../schemas/operations.schema.json");
     }
     pub mod tasks {
-        typify::import_types!(schema = "../schemas/tasks.schema.json");
+        typify::import_types!(
+            schema = "../schemas/tasks.schema.json",
+            patch = { TaskInfo = { derives = [Default] } },
+        );
     }
 }

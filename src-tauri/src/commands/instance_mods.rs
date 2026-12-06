@@ -36,6 +36,8 @@ pub(super) fn game_dir(data: &Data, instance_id: &str) -> Result<PathBuf, ApiErr
     instance_mods::game_dir(&path).map_err(|failure| file_error("instanceId", failure))
 }
 
+// 保留给外部调用方，供未来接入。
+#[allow(dead_code)]
 pub(super) fn install_target(
     data: &Data,
     filename: &str,

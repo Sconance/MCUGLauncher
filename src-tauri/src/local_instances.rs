@@ -73,10 +73,10 @@ fn version_from_libraries(libraries: &[Library]) -> Option<String> {
                 }
             }
             ("net.minecraftforge", "forge") | ("net.minecraftforge", "fmlloader") => {
-                if let Some(mc_ver) = version.split('-').next().and_then(|s| non_empty(Some(s))) {
-                    if looks_like_mc_version(mc_ver) {
-                        return Some(mc_ver.to_string());
-                    }
+                if let Some(mc_ver) = version.split('-').next().and_then(|s| non_empty(Some(s)))
+                    && looks_like_mc_version(mc_ver)
+                {
+                    return Some(mc_ver.to_string());
                 }
             }
             _ => {}
@@ -89,21 +89,18 @@ fn version_from_game_args(arguments: Option<&VersionArguments>) -> Option<String
     let args = &arguments?.game;
     let mut iter = args.iter();
     while let Some(item) = iter.next() {
-        if item.as_str() == Some("--fml.mcVersion") {
-            if let Some(next) = iter.next().and_then(Value::as_str) {
-                if let Some(ver) = non_empty(Some(next)) {
-                    return Some(ver.to_string());
-                }
-            }
+        if item.as_str() == Some("--fml.mcVersion")
+            && let Some(next) = iter.next().and_then(Value::as_str)
+            && let Some(ver) = non_empty(Some(next))
+        {
+            return Some(ver.to_string());
         }
     }
     None
 }
 
 fn leading_mc_version(id: &str) -> Option<&str> {
-    let head = id
-        .split(|ch: char| ch == '-' || ch == ' ' || ch == '_')
-        .next()?;
+    let head = id.split(['-', ' ', '_']).next()?;
     looks_like_mc_version(head).then_some(head)
 }
 
@@ -127,10 +124,11 @@ fn resolve_minecraft_version(metadata: &VersionMetadata) -> String {
     if let Some(ver) = version_from_game_args(metadata.arguments.as_ref()) {
         return ver;
     }
-    if let Some(jar) = non_empty(metadata.jar.as_deref()) {
-        if jar != metadata.id && looks_like_mc_version(jar) {
-            return jar.to_string();
-        }
+    if let Some(jar) = non_empty(metadata.jar.as_deref())
+        && jar != metadata.id
+        && looks_like_mc_version(jar)
+    {
+        return jar.to_string();
     }
     if let Some(ver) = leading_mc_version(&metadata.id) {
         return ver.to_string();
@@ -155,14 +153,17 @@ fn loader(metadata: &VersionMetadata) -> &'static str {
             _ => None,
         })
         .or_else(|| {
-            metadata.patches.iter().find_map(|patch| match patch.id.as_str() {
-                "fabric" => Some("Fabric"),
-                "quilt" => Some("Quilt"),
-                "forge" => Some("Forge"),
-                "neoforge" => Some("NeoForge"),
-                "optifine" => Some("OptiFine"),
-                _ => None,
-            })
+            metadata
+                .patches
+                .iter()
+                .find_map(|patch| match patch.id.as_str() {
+                    "fabric" => Some("Fabric"),
+                    "quilt" => Some("Quilt"),
+                    "forge" => Some("Forge"),
+                    "neoforge" => Some("NeoForge"),
+                    "optifine" => Some("OptiFine"),
+                    _ => None,
+                })
         })
         .unwrap_or("Vanilla")
 }

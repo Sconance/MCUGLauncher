@@ -19,7 +19,7 @@ use std::{
 
 use flate2::read::DeflateDecoder;
 
-use crate::frontend::{resolve_dir, Frontend, FrontendManifest};
+use crate::frontend::{Frontend, FrontendManifest, resolve_dir};
 
 /// 已安装前端的存放目录（相对数据目录）。
 pub const STORE_DIR: &str = "frontends";
@@ -84,8 +84,8 @@ pub fn list(data_dir: &Path) -> Result<Vec<InstalledFrontend>, String> {
         return Ok(Vec::new());
     }
     let mut items = Vec::new();
-    let entries =
-        fs::read_dir(&root).map_err(|error| format!("读取前端目录 {} 失败：{error}", root.display()))?;
+    let entries = fs::read_dir(&root)
+        .map_err(|error| format!("读取前端目录 {} 失败：{error}", root.display()))?;
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
         if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
@@ -99,7 +99,10 @@ pub fn list(data_dir: &Path) -> Result<Vec<InstalledFrontend>, String> {
         let versions = match fs::read_dir(&identifier_dir) {
             Ok(versions) => versions,
             Err(error) => {
-                eprintln!("[mcugl] 跳过无法读取的前端 {}：{error}", identifier_dir.display());
+                eprintln!(
+                    "[mcugl] 跳过无法读取的前端 {}：{error}",
+                    identifier_dir.display()
+                );
                 continue;
             }
         };
@@ -108,7 +111,11 @@ pub fn list(data_dir: &Path) -> Result<Vec<InstalledFrontend>, String> {
                 Ok(version) => version,
                 Err(_) => continue,
             };
-            if !version.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            if !version
+                .file_type()
+                .map(|kind| kind.is_dir())
+                .unwrap_or(false)
+            {
                 continue;
             }
             let version_dir = version.path();
@@ -199,12 +206,12 @@ pub fn install(data_dir: &Path, package: &Path) -> Result<InstalledFrontend, Pac
         })?;
 
         // 显式指定的图标必须真的存在；默认 icon.png 缺失则回退内置占位图标。
-        if let Some(icon) = &frontend.manifest.icon {
-            if icon_file(&staging, &frontend.manifest).is_none() {
-                return Err(PackageError::Invalid(format!(
-                    "frontend.json 指定的图标 {icon} 不存在、不可读或超过 512 KiB"
-                )));
-            }
+        if let Some(icon) = &frontend.manifest.icon
+            && icon_file(&staging, &frontend.manifest).is_none()
+        {
+            return Err(PackageError::Invalid(format!(
+                "frontend.json 指定的图标 {icon} 不存在、不可读或超过 512 KiB"
+            )));
         }
 
         let target = store.join(&identifier).join(&frontend_version);
@@ -223,8 +230,11 @@ pub fn install(data_dir: &Path, package: &Path) -> Result<InstalledFrontend, Pac
         let packages = store.join(PACKAGES_DIR);
         fs::create_dir_all(&packages)
             .map_err(|error| PackageError::Io(format!("创建包存档目录失败：{error}")))?;
-        fs::copy(package, packages.join(format!("{identifier}-{frontend_version}.mcuglf")))
-            .map_err(|error| PackageError::Io(format!("归档前端包失败：{error}")))?;
+        fs::copy(
+            package,
+            packages.join(format!("{identifier}-{frontend_version}.mcuglf")),
+        )
+        .map_err(|error| PackageError::Io(format!("归档前端包失败：{error}")))?;
 
         let icon = icon_file(&target, &frontend.manifest);
         let mut installed = summary(identifier, frontend);
@@ -275,10 +285,10 @@ pub fn remove(
         }
     };
     // identifier 目录空了就一起删掉，免得设置页出现空壳条目。
-    if let Ok(mut entries) = fs::read_dir(&base) {
-        if entries.next().is_none() {
-            let _ = fs::remove_dir(&base);
-        }
+    if let Ok(mut entries) = fs::read_dir(&base)
+        && entries.next().is_none()
+    {
+        let _ = fs::remove_dir(&base);
     }
     Ok(removed)
 }
@@ -430,8 +440,7 @@ pub fn icon_data_url(path: &Path) -> Result<Option<String>, String> {
 
 /// 极简 base64（标准字母表 + padding）。图标最大 512 KiB，不需要流式实现。
 fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = chunk[0] as u32;
@@ -514,7 +523,7 @@ fn parse_zip(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
     }
     if cd_offset
         .checked_add(cd_size)
-        .map_or(true, |end| end > data.len())
+        .is_none_or(|end| end > data.len())
     {
         return Err("前端包已损坏（目录区越界）".into());
     }
@@ -583,7 +592,7 @@ fn parse_zip(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
         let data_offset = local_offset + 30 + local_name_len + local_extra_len;
         if data_offset
             .checked_add(compressed_size)
-            .map_or(true, |end| end > data.len())
+            .is_none_or(|end| end > data.len())
         {
             return Err(format!("前端包已损坏（文件数据越界）：{name}"));
         }
@@ -654,8 +663,12 @@ fn extract(entries: &[ZipEntry], archive: &[u8], target: &Path) -> Result<(), Pa
             fs::create_dir_all(parent)
                 .map_err(|error| PackageError::Io(format!("创建目录失败：{error}")))?;
         }
-        fs::write(&destination, &bytes)
-            .map_err(|error| PackageError::Io(format!("写入文件失败（{}）：{error}", destination.display())))?;
+        fs::write(&destination, &bytes).map_err(|error| {
+            PackageError::Io(format!(
+                "写入文件失败（{}）：{error}",
+                destination.display()
+            ))
+        })?;
     }
     Ok(())
 }
@@ -678,7 +691,7 @@ fn read_entry(archive: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, PackageError>
             return Err(PackageError::Invalid(format!(
                 "不支持压缩方式 {other}：{}",
                 entry.name
-            )))
+            )));
         }
     };
     if bytes.len() != entry.uncompressed_size {
@@ -808,7 +821,11 @@ mod tests {
     fn installs_store_and_deflate_entries() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), true),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                true,
+            ),
             ("index.html", b"<h1>hi</h1>".as_slice(), false),
             ("assets/app.js", b"console.log(1)".as_slice(), true),
         ]);
@@ -844,7 +861,11 @@ mod tests {
     fn rejects_path_traversal_entries() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                false,
+            ),
             ("../evil.txt", b"x".as_slice(), false),
         ]);
         let path = data_dir.path().join("bad.mcuglf");
@@ -877,7 +898,11 @@ mod tests {
     fn refuses_to_overwrite_an_installed_version() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                false,
+            ),
             ("index.html", b"x".as_slice(), false),
         ]);
         let path = data_dir.path().join("demo.mcuglf");
@@ -892,7 +917,11 @@ mod tests {
     fn removes_installed_files_and_archived_package() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                false,
+            ),
             ("index.html", b"x".as_slice(), false),
         ]);
         let path = data_dir.path().join("demo.mcuglf");
@@ -950,7 +979,11 @@ mod tests {
     fn reads_the_default_icon_as_a_data_url() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                false,
+            ),
             ("index.html", b"x".as_slice(), false),
             ("icon.png", b"abc".as_slice(), false),
         ]);
@@ -973,7 +1006,11 @@ mod tests {
     fn missing_icon_falls_back_to_none() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest("dev.example.demo", "1.0.0", "^1.0.0").as_bytes(),
+                false,
+            ),
             ("index.html", b"x".as_slice(), false),
         ]);
         let path = data_dir.path().join("demo.mcuglf");
@@ -981,7 +1018,10 @@ mod tests {
 
         let installed = install(data_dir.path(), &path).unwrap();
         assert!(installed.icon.is_none());
-        assert_eq!(icon_data_url(&installed.dir.join("icon.png")).unwrap(), None);
+        assert_eq!(
+            icon_data_url(&installed.dir.join("icon.png")).unwrap(),
+            None
+        );
         let resolved = resolve_dir(&installed.dir).unwrap();
         assert!(icon_file(&resolved.dir, &resolved.manifest).is_none());
     }
@@ -990,7 +1030,11 @@ mod tests {
     fn rejects_a_manifest_icon_that_does_not_exist() {
         let data_dir = tempfile::tempdir().unwrap();
         let payload = package(&[
-            ("frontend.json", manifest_with_icon("missing.png").as_bytes(), false),
+            (
+                "frontend.json",
+                manifest_with_icon("missing.png").as_bytes(),
+                false,
+            ),
             ("index.html", b"x".as_slice(), false),
         ]);
         let path = data_dir.path().join("demo.mcuglf");
