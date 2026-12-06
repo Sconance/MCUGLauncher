@@ -13,10 +13,10 @@ import {
   toggleMod as toggleModCommand,
 } from "../api/commands/instances";
 import { launchGame } from "../api/commands/launch";
+import { pickSave } from "../api/commands/pathPicker";
 import { openFolder as openFolderCommand } from "../api/commands/settings";
 import { selectInstance as selectInstanceCommand } from "../api/commands/state";
 import { AppInput, AppSelect } from "../components/AppInput";
-import PathPrompt from "../components/PathPrompt";
 import { LIMITS } from "../constants";
 import { useFadeSwap } from "../shell/fade";
 import { cleanJavaPath } from "../shell/javaDisplayPreference";
@@ -100,8 +100,21 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
   const [cloneServers, setCloneServers] = useState(false);
   const [exportSaves, setExportSaves] = useState(false);
   const [exportServers, setExportServers] = useState(false);
-  const [exportPrompt, setExportPrompt] = useState(false);
-  const [javaPrompt, setJavaPrompt] = useState(false);
+
+  const exportPack = async () => {
+    try {
+      const path = await pickSave({
+        title: "导出整合包",
+        defaultPath: `${selected || "instance"}.zip`,
+        filters: [{ name: "ZIP 整合包", extensions: ["zip"] }],
+      });
+      if (!path) return;
+      const result = await exportInstanceCommand(selected, path, exportServers, exportSaves);
+      notify(result.message);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "导出整合包失败。");
+    }
+  };
 
   useEffect(() => {
     if (!instanceCatalog || !overview) return;
@@ -407,7 +420,6 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
             onStatusChange={notify}
             onSave={() => void saveOptions()}
             onReload={() => void loadOptions(selected, true)}
-            onFallbackPickJava={() => setJavaPrompt(true)}
           />
         ) : null}
 
@@ -458,7 +470,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
                     type="button"
                     className="btn ghost"
                     disabled={!current}
-                    onClick={() => setExportPrompt(true)}
+                    onClick={() => void exportPack()}
                   >
                     选择导出位置
                   </button>
@@ -588,36 +600,6 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
         ) : null}
       </div>
 
-      {javaPrompt ? (
-        <PathPrompt
-          title="选择 Java"
-          label="javaw.exe 路径"
-          initial={form.java}
-          hint="留空表示自动选择。"
-          onCancel={() => setJavaPrompt(false)}
-          onConfirm={(path) => {
-            setForm({ ...form, java: path });
-            notify("已选择 Java 路径，保存后生效。");
-            setJavaPrompt(false);
-          }}
-        />
-      ) : null}
-
-      {exportPrompt ? (
-        <PathPrompt
-          title="导出整合包"
-          label="导出文件路径"
-          initial={`D:/Exports/${selected || "instance"}.zip`}
-          hint="导出为 ZIP 整合包，包含所选内容。"
-          onCancel={() => setExportPrompt(false)}
-          onConfirm={(path) => {
-            setExportPrompt(false);
-            void exportInstanceCommand(selected, path, exportServers, exportSaves).then((result) =>
-              notify(result.message),
-            );
-          }}
-        />
-      ) : null}
     </div>
   );
 }

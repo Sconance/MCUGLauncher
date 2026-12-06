@@ -161,14 +161,19 @@ impl Data {
         self.state.instances = catalog.items;
         self.state.version_groups = catalog.version_groups;
         self.state.mods.clear();
-        if self.state.selected_instance_id.as_ref().is_some_and(|id| {
-            !self
-                .state
-                .instances
-                .iter()
-                .any(|instance| &instance.id == id)
-        }) {
-            self.state.selected_instance_id = None;
+        let selected = self
+            .state
+            .config
+            .selected_instance_id
+            .as_ref()
+            .filter(|id| {
+                self.state
+                    .instances
+                    .iter()
+                    .any(|instance| &instance.id == *id)
+            });
+        if self.state.selected_instance_id.as_ref() != selected {
+            self.state.selected_instance_id = selected.cloned();
             self.touch(StateResource::Overview);
         }
         self.touch(StateResource::Instances);
@@ -186,58 +191,6 @@ impl Data {
                 field_errors: HashMap::new(),
             })
         }
-    }
-
-    pub fn select_account(&mut self, account_id: &str) -> Result<AccountInfo, ApiError> {
-        let account = self
-            .state
-            .accounts
-            .iter()
-            .find(|account| account.id == account_id)
-            .cloned()
-            .ok_or_else(|| ApiError {
-                code: "NOT_FOUND".into(),
-                message: "账号不存在。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            })?;
-        self.state.active_account_id = Some(account.id.clone());
-        Ok(account)
-    }
-
-    pub fn forget_account(&mut self, account_id: &str) -> Result<AccountInfo, ApiError> {
-        let removable = self
-            .state
-            .accounts
-            .iter()
-            .any(|account| account.id == account_id && account.kind != "offline");
-        if !removable {
-            return Err(ApiError {
-                code: "NOT_FOUND".into(),
-                message: "可移除的账号不存在。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            });
-        }
-        self.state
-            .accounts
-            .retain(|account| account.id != account_id);
-        let fallback = self
-            .state
-            .accounts
-            .iter()
-            .find(|account| account.kind == "offline")
-            .cloned()
-            .ok_or_else(|| ApiError {
-                code: "INTERNAL_ERROR".into(),
-                message: "离线账号缺失。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            })?;
-        if self.state.active_account_id.as_deref() == Some(account_id) {
-            self.state.active_account_id = Some(fallback.id.clone());
-        }
-        Ok(fallback)
     }
 
     pub fn create_uninstall_plan(
@@ -914,32 +867,6 @@ mod tests {
         data.touch(StateResource::Tasks);
         assert_eq!(data.revisions.tasks, 2);
         assert_eq!(data.revisions.settings, first + 1);
-    }
-
-    #[test]
-    fn accounts_are_selected_and_removed_by_stable_id() {
-        let mut data = Data::demo();
-        assert_eq!(
-            data.select_account("account-demo-offline").unwrap().kind,
-            "offline"
-        );
-        assert_eq!(
-            data.state.active_account_id.as_deref(),
-            Some("account-demo-offline")
-        );
-        assert_eq!(
-            data.select_account("missing").unwrap_err().code,
-            "NOT_FOUND"
-        );
-
-        data.select_account("account-demo-microsoft").unwrap();
-        let fallback = data.forget_account("account-demo-microsoft").unwrap();
-        assert_eq!(fallback.id, "account-demo-offline");
-        assert_eq!(
-            data.state.active_account_id.as_deref(),
-            Some("account-demo-offline")
-        );
-        assert!(data.forget_account("account-demo-offline").is_err());
     }
 
     #[test]

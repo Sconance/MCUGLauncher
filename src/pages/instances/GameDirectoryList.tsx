@@ -1,5 +1,5 @@
-import { useState } from "react";
-import PathPrompt from "../../components/PathPrompt";
+import { pickFolder } from "../../api/commands/pathPicker";
+import { useToast } from "../../shell/toast";
 
 interface GameDirectoryListProps {
   roots: readonly string[];
@@ -9,13 +9,22 @@ interface GameDirectoryListProps {
 }
 
 export default function GameDirectoryList({ roots, activeRoot, pending, onOpen }: GameDirectoryListProps) {
-  const [adding, setAdding] = useState(false);
+  const { notify } = useToast();
+
+  const addDirectory = async () => {
+    try {
+      const path = await pickFolder({ title: "选择游戏目录" });
+      if (path) onOpen(path);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "无法打开目录选择器。");
+    }
+  };
 
   return (
     <div className="im-all">
       <div className="im-directory-header">
         <h1 className="page-title">游戏目录</h1>
-        <button type="button" className="btn primary" disabled={pending} onClick={() => setAdding(true)}>
+        <button type="button" className="btn primary" disabled={pending} onClick={() => void addDirectory()}>
           添加游戏目录
         </button>
       </div>
@@ -38,18 +47,6 @@ export default function GameDirectoryList({ roots, activeRoot, pending, onOpen }
           </div>
         ))}
       </div>
-      {adding ? (
-        <PathPrompt
-          title="添加游戏目录"
-          label="游戏根目录"
-          hint="填写已存在的绝对路径，例如你的 .minecraft 目录。"
-          onCancel={() => setAdding(false)}
-          onConfirm={(path) => {
-            setAdding(false);
-            onOpen(path);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

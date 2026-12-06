@@ -63,8 +63,7 @@ pub(crate) fn install(
     game: &str,
     version: &str,
     instance_name: Option<&str>,
-    java: &str,
-    managed_java: &Path,
+    java_paths: (&str, &Path),
     report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
 ) -> io::Result<()> {
     if !supports_game(game) || !valid_version(version) {
@@ -77,11 +76,12 @@ pub(crate) fn install(
     let target_name = instance_name.unwrap_or(&id);
     let coordinate = format!("{game}-{version}");
     let url = format!("{MAVEN}/{coordinate}/forge-{coordinate}-installer.jar");
+    let (configured_java, managed_java) = java_paths;
     loader_install::install(
         client,
         root,
         game,
-        java,
+        configured_java,
         managed_java,
         Installer {
             id: &id,

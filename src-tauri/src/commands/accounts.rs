@@ -41,8 +41,7 @@ pub fn select_account(
 ) -> Result<SavedInfo, ApiError> {
     {
         let mut data = backend.data.lock().unwrap();
-        let _ = data.select_account(&account_id)?;
-        let _ = data.mutating_snapshot(&[StateResource::Overview, StateResource::Accounts]);
+        backend.select_account(&mut data, &account_id)?;
     }
     let avatar = backend.resolve_current_avatar();
     emit(&app, EVENT_AVATAR, avatar);
@@ -71,8 +70,7 @@ pub fn forget_account(
 ) -> Result<SavedInfo, ApiError> {
     {
         let mut data = backend.data.lock().unwrap();
-        let _ = data.forget_account(&account_id)?;
-        let _ = data.mutating_snapshot(&[StateResource::Overview, StateResource::Accounts]);
+        backend.forget_account(&mut data, &account_id)?;
     }
     let avatar = backend.resolve_current_avatar();
     emit(&app, EVENT_AVATAR, avatar);

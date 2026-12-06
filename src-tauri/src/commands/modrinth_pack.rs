@@ -316,6 +316,12 @@ fn publish_pack(
         } else {
             None
         };
+        let selection_changed = if let Some(catalog) = &catalog {
+            config.retain_instance_selection(catalog);
+            config.selected_instance_id != data.state.selected_instance_id
+        } else {
+            false
+        };
         backend.save_config(&mut data, config, settings_revision)?;
         let mut changed = vec![TaskResourceKey {
             kind: "settings".into(),
@@ -325,6 +331,12 @@ fn publish_pack(
             data.replace_instance_catalog(catalog);
             changed.push(TaskResourceKey {
                 kind: "instances".into(),
+                instance_id: None,
+            });
+        }
+        if selection_changed {
+            changed.push(TaskResourceKey {
+                kind: "overview".into(),
                 instance_id: None,
             });
         }

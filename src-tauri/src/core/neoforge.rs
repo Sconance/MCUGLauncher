@@ -96,8 +96,7 @@ pub(crate) fn install(
     minecraft: &str,
     loader_version: &str,
     instance_name: Option<&str>,
-    configured_java: &str,
-    managed_java: &Path,
+    java_paths: (&str, &Path),
     report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
 ) -> io::Result<()> {
     if !safe_component(minecraft) || !compatible(minecraft, loader_version) {
@@ -111,6 +110,7 @@ pub(crate) fn install(
     let target_name = instance_name.unwrap_or(&id);
     let url =
         format!("{ORIGIN}/releases/net/neoforged/neoforge/{loader_version}/{id}-installer.jar");
+    let (configured_java, managed_java) = java_paths;
     loader_install::install(
         client,
         root,

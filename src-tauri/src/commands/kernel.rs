@@ -56,6 +56,7 @@ pub const METHODS: &[&str] = &[
     "verify_key",
     "pick_file",
     "pick_folder",
+    "pick_save",
     // 存档
     "list_save_backups",
     "backup_saves",
@@ -241,7 +242,7 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 68);
+        assert_eq!(METHODS.len(), 69);
         // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
         // 数据源测试、窗口重置、目录打开与密钥校验。
         assert_eq!(DEMO_UNSUPPORTED.len(), 12);

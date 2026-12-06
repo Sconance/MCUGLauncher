@@ -30,7 +30,7 @@ impl Backend {
         config_dir: PathBuf,
         default_game_root: impl FnOnce() -> io::Result<PathBuf>,
     ) -> io::Result<Self> {
-        let config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
+        let mut config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
         let mut data = Data::demo();
         data.tasks.clear();
         data.games.clear();
@@ -38,6 +38,19 @@ impl Backend {
             eprintln!("[mcugl] 无法读取游戏目录 {}：{error}", config.root());
             local_instances::empty_catalog()
         });
+        let previous_instance = config.selected_instance_id.clone();
+        let previous_account = config.active_account_id.clone();
+        config.retain_instance_selection(&catalog);
+        config.active_account_id = config
+            .active_account_id
+            .filter(|id| data.state.accounts.iter().any(|account| &account.id == id));
+        if (config.selected_instance_id != previous_instance
+            || config.active_account_id != previous_account)
+            && let Err(error) = config.save(&config_dir)
+        {
+            eprintln!("[mcugl] 无法清除已失效的选择：{error}");
+        }
+        data.state.active_account_id = config.active_account_id.clone();
         data.state.config = config;
         // `Data::demo()` 里的 has_* 是演示值；真实启动必须按配置文件重算，
         // 否则全新安装（一个密钥都没有）也会报告"已设置"。
@@ -98,6 +111,93 @@ impl Backend {
         expected_revision: u64,
     ) -> Result<(), ApiError> {
         data.ensure_settings_revision(expected_revision)?;
+        self.write_config(data, config)?;
+        data.touch(StateResource::Settings);
+        Ok(())
+    }
+
+    pub(crate) fn select_instance(
+        &self,
+        data: &mut Data,
+        instance_id: &str,
+    ) -> Result<(), ApiError> {
+        if !data
+            .state
+            .instances
+            .iter()
+            .any(|item| item.id == instance_id)
+        {
+            return Err(ApiError {
+                code: "NOT_FOUND".into(),
+                message: "实例不存在。".into(),
+                retryable: false,
+                field_errors: Default::default(),
+            });
+        }
+        let mut config = data.state.config.clone();
+        config.selected_instance_id = Some(instance_id.into());
+        self.write_config(data, config)?;
+        data.state.selected_instance_id = Some(instance_id.into());
+        data.touch(StateResource::Overview);
+        Ok(())
+    }
+
+    pub(crate) fn select_account(&self, data: &mut Data, account_id: &str) -> Result<(), ApiError> {
+        if !data
+            .state
+            .accounts
+            .iter()
+            .any(|account| account.id == account_id)
+        {
+            return Err(ApiError {
+                code: "NOT_FOUND".into(),
+                message: "账号不存在。".into(),
+                retryable: false,
+                field_errors: Default::default(),
+            });
+        }
+        let mut config = data.state.config.clone();
+        config.active_account_id = Some(account_id.into());
+        self.write_config(data, config)?;
+        data.state.active_account_id = Some(account_id.into());
+        data.touch(StateResource::Overview);
+        data.touch(StateResource::Accounts);
+        Ok(())
+    }
+
+    pub(crate) fn forget_account(&self, data: &mut Data, account_id: &str) -> Result<(), ApiError> {
+        if !data
+            .state
+            .accounts
+            .iter()
+            .any(|account| account.id == account_id && account.kind != "offline")
+        {
+            return Err(ApiError {
+                code: "NOT_FOUND".into(),
+                message: "可移除的账号不存在。".into(),
+                retryable: false,
+                field_errors: Default::default(),
+            });
+        }
+        if data.state.active_account_id.as_deref() == Some(account_id) {
+            let mut config = data.state.config.clone();
+            config.active_account_id = None;
+            self.write_config(data, config)?;
+            data.state.active_account_id = None;
+        }
+        data.state
+            .accounts
+            .retain(|account| account.id != account_id);
+        data.touch(StateResource::Overview);
+        data.touch(StateResource::Accounts);
+        Ok(())
+    }
+
+    pub(crate) fn write_config(
+        &self,
+        data: &mut Data,
+        config: LauncherConfig,
+    ) -> Result<(), ApiError> {
         config.save(&self.config_dir).map_err(|error| ApiError {
             code: "IO_ERROR".into(),
             message: format!(
@@ -108,7 +208,6 @@ impl Backend {
             field_errors: Default::default(),
         })?;
         data.state.config = config;
-        data.touch(StateResource::Settings);
         Ok(())
     }
 }
@@ -178,6 +277,112 @@ mod tests {
         assert_eq!(data.state.config.ram, 4096);
         assert_eq!(data.state.config.root(), new_root.to_str().unwrap());
         assert_eq!(data.state.config.game_roots.len(), 2);
+    }
+
+    #[test]
+    fn restores_instance_and_account_selected_through_backend() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().join("game");
+        let instance = root.join("versions").join("test");
+        fs::create_dir_all(&instance).unwrap();
+        fs::write(instance.join("test.json"), br#"{"id":"test"}"#).unwrap();
+        let directory = temp.path().join("config");
+        let account_id = "account-demo-offline";
+
+        let backend = Backend::open(directory.clone(), || Ok(root)).unwrap();
+        let instance_id = {
+            let mut data = backend.data.lock().unwrap();
+            let instance_id = data.state.instances[0].id.clone();
+            let revision = data.revisions.settings;
+            backend.select_instance(&mut data, &instance_id).unwrap();
+            backend.select_account(&mut data, account_id).unwrap();
+            assert_eq!(data.revisions.settings, revision);
+            instance_id
+        };
+        drop(backend);
+
+        let backend = Backend::open(directory.clone(), || panic!("existing config")).unwrap();
+        let mut data = backend.data.lock().unwrap();
+        assert_eq!(
+            data.state.selected_instance_id.as_deref(),
+            Some(instance_id.as_str())
+        );
+        assert_eq!(data.state.active_account_id.as_deref(), Some(account_id));
+
+        fs::remove_file(instance.join("test.json")).unwrap();
+        let mut config = data.state.config.clone();
+        config.active_account_id = Some("missing".into());
+        let revision = data.revisions.settings;
+        backend.save_config(&mut data, config, revision).unwrap();
+        drop(data);
+        drop(backend);
+
+        let backend = Backend::open(directory.clone(), || panic!("existing config")).unwrap();
+        let data = backend.data.lock().unwrap();
+        assert_eq!(data.state.selected_instance_id, None);
+        assert_eq!(data.state.active_account_id, None);
+        let saved =
+            LauncherConfig::load_or_create(&directory, || panic!("existing config")).unwrap();
+        assert_eq!(saved.selected_instance_id, None);
+        assert_eq!(saved.active_account_id, None);
+    }
+
+    #[test]
+    fn loads_legacy_config_without_selection_fields() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut legacy = serde_json::to_value(LauncherConfig::default()).unwrap();
+        let object = legacy.as_object_mut().unwrap();
+        object.remove("selectedInstanceId");
+        object.remove("activeAccountId");
+        fs::write(
+            temp.path().join(FILE_NAME),
+            serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let backend =
+            Backend::open(temp.path().to_path_buf(), || panic!("existing config")).unwrap();
+        let data = backend.data.lock().unwrap();
+        assert_eq!(data.state.selected_instance_id, None);
+        assert_eq!(data.state.active_account_id, None);
+    }
+
+    #[test]
+    fn forgetting_active_account_clears_saved_selection() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let directory = temp.path().join("config");
+        let backend = Backend::open(directory.clone(), || Ok(temp.path().join("game"))).unwrap();
+        let account_id = "account-demo-microsoft";
+        let mut data = backend.data.lock().unwrap();
+        assert_eq!(
+            backend
+                .select_account(&mut data, "missing")
+                .unwrap_err()
+                .code,
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            backend
+                .forget_account(&mut data, "account-demo-offline")
+                .unwrap_err()
+                .code,
+            "NOT_FOUND"
+        );
+        backend.select_account(&mut data, account_id).unwrap();
+        backend.forget_account(&mut data, account_id).unwrap();
+        assert!(
+            !data
+                .state
+                .accounts
+                .iter()
+                .any(|account| account.id == account_id)
+        );
+        assert_eq!(data.state.active_account_id, None);
+        drop(data);
+        drop(backend);
+
+        let backend = Backend::open(directory, || panic!("existing config")).unwrap();
+        assert_eq!(backend.data.lock().unwrap().state.active_account_id, None);
     }
 
     #[test]

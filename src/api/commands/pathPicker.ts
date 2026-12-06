@@ -15,6 +15,15 @@ export const pickFile = (options: PathPickerOptions = {}) =>
 export const pickFolder = (options: PathPickerOptions = {}) =>
   call<string | null>("pick_folder", { ...options });
 
+export interface SavePickerOptions {
+  title?: string;
+  defaultPath?: string;
+  filters?: { name: string; extensions: string[] }[];
+}
+
+export const pickSave = (options: SavePickerOptions = {}) =>
+  call<string | null>("pick_save", { ...options });
+
 /** 在系统文件管理器中打开或定位指定路径；演示模式或失败时回退到 open_folder。 */
 export async function openPathInExplorer(path: string, fallbackKind?: string): Promise<string> {
   const trimmed = path.trim();

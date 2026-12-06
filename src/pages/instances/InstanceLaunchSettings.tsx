@@ -31,7 +31,6 @@ interface InstanceLaunchSettingsProps {
   onStatusChange: (message: string) => void;
   onSave: () => void;
   onReload: () => void;
-  onFallbackPickJava: () => void;
 }
 
 /**
@@ -45,7 +44,6 @@ export default function InstanceLaunchSettings({
   onStatusChange,
   onSave,
   onReload,
-  onFallbackPickJava,
 }: InstanceLaunchSettingsProps) {
   const showJavaArch = useJavaArchShown();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -88,12 +86,12 @@ export default function InstanceLaunchSettings({
 
   const browseJava = async () => {
     try {
-      const picked = await pickFile({ title: "选择 Java 可执行文件（javaw.exe / java.exe）" });
+      const picked = await pickFile({ title: "选择 javaw.exe" });
       if (!picked) return;
       onFormChange({ ...form, java: cleanJavaPath(picked) });
       onStatusChange("已选择 Java 路径，保存后生效。");
-    } catch {
-      onFallbackPickJava();
+    } catch (error) {
+      onStatusChange(error instanceof Error ? error.message : "无法打开 Java 文件选择器。");
     }
   };
 

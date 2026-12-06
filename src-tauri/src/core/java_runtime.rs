@@ -222,6 +222,7 @@ fn push_home_candidates(home: &Path, out: &mut Vec<PathBuf>) {
     let embedded_jre = home.join("jre").join("bin").join(name);
     if embedded_jre.is_file() {
         out.push(embedded_jre);
+        #[cfg(target_os = "macos")]
         return;
     }
     #[cfg(target_os = "macos")]
@@ -557,7 +558,12 @@ pub fn scan_java_runtimes_with_roots(
             .collect();
         for root in game_roots {
             if let Some(prefix) = root.components().next() {
-                let drive = PathBuf::from(prefix.as_os_str()).join("\\");
+                let mut drive = match prefix {
+                    std::path::Component::Prefix(prefix) => prefix.as_os_str().to_owned(),
+                    _ => std::ffi::OsString::new(),
+                };
+                drive.push("\\");
+                let drive = PathBuf::from(drive);
                 if !drive_roots.iter().any(|existing| existing == &drive) {
                     drive_roots.push(drive);
                 }

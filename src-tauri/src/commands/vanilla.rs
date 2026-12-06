@@ -540,8 +540,7 @@ impl VersionInstall {
                         minecraft_version,
                         loader_version,
                         instance_name.as_deref(),
-                        &java,
-                        &managed,
+                        (&java, &managed),
                         report,
                     )
                 }
@@ -577,7 +576,21 @@ fn run_install(
     {
         match local_instances::scan(&root) {
             Ok(catalog) => {
+                let mut config = data.state.config.clone();
+                config.retain_instance_selection(&catalog);
+                if config.selected_instance_id != data.state.config.selected_instance_id
+                    && let Err(error) = backend.write_config(&mut data, config)
+                {
+                    eprintln!("[mcugl] 无法清除已失效的实例选择：{}", error.message);
+                }
+                let previous_selection = data.state.selected_instance_id.clone();
                 data.replace_instance_catalog(catalog);
+                if previous_selection != data.state.selected_instance_id {
+                    changed.push(TaskResourceKey {
+                        kind: "overview".into(),
+                        instance_id: None,
+                    });
+                }
                 changed.push(TaskResourceKey {
                     kind: "instances".into(),
                     instance_id: None,

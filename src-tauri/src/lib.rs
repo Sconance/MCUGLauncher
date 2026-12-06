@@ -3,6 +3,7 @@ pub mod core;
 mod demo;
 mod frontend;
 mod frontends;
+mod integrity;
 mod launch_options;
 mod launcher_config;
 mod local_instances;
@@ -616,6 +617,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            integrity::prepare_startup();
             let handle = app.handle();
             if let Some(detail) = &startup_error {
                 report_fatal(handle, "MCUG Launcher 无法加载第三方前端", detail);
@@ -813,6 +815,7 @@ pub fn run() {
             commands::settings::get_system_info,
             commands::settings::verify_key,
             commands::path_picker::pick_file,
+            commands::path_picker::pick_save,
             #[cfg(desktop)]
             commands::path_picker::pick_folder,
             // 存档

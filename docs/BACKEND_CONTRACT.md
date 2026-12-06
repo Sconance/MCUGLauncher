@@ -106,6 +106,8 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 配置文件的 `gameRoots` 按列表保存目录，第一项为当前目录。启动时会迁移旧文件的 `root` 字段。`get_settings.root` 仍返回当前目录，新增目录使用已存在的绝对路径，`list_instances` 读取当前目录的实例，`list_all_instances` 扫描全部登记目录并合并实例清单。移除目录仅更新配置，不删除磁盘文件。
 
+`mcuglauncher.conf.json` 使用可选字段 `selectedInstanceId` 和 `activeAccountId` 保存当前选择。旧配置缺少字段时，对应选择为空。启动时仅在 ID 仍存在于当前目录的实例清单或账号列表时恢复，空选择在配置文件中省略，在 `get_overview` 中返回 `null`。切换选择时原子替换配置文件。删除当前账号、刷新后实例已不在清单中，或移除当前实例所属根目录时，清除对应选择。
+
 ### 存档
 
 | 命令 | 参数 | 返回 | 说明 |
@@ -204,10 +206,11 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 
 ## 5. 演示后端之外的原生适配
 
-Rust 侧已接入原生文件和目录选择器。两条命令都接受可选的 `title` 和 `defaultDirectory`，返回选中的本地路径字符串，取消时返回 `null`。游戏目录登记由 `save_settings` 负责。
+Rust 侧已接入原生路径选择器。各选择命令返回选中的本地路径字符串，取消时返回 `null`。`pick_file` 和 `pick_folder` 接受可选的 `title` 和 `defaultDirectory`。`pick_save` 接受可选的 `title`、`defaultPath` 和 `filters`（`{ name, extensions }[]`，扩展名不带点）。`defaultPath` 可填写建议文件名或带目录的文件路径。游戏目录登记由 `save_settings` 负责。
 
 | 命令 / 插件 | 用途 |
 | --- | --- |
 | `pick_file` | 选择 Java、皮肤、整合包、本地导入文件 |
 | `pick_folder` | 在桌面端选择游戏目录、下载目录 |
+| `pick_save` | 选择整合包等文件的保存位置 |
 | `open_folder` | 在桌面端打开对应本地目录（`root`/`config`/`mods`/`saves`/`screenshots`/`version`） |
