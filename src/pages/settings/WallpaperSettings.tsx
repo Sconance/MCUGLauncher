@@ -5,6 +5,7 @@ import chevronRightIcon from "../../assets/icons/ui/chevron-right.svg";
 import closeIcon from "../../assets/icons/ui/close.svg";
 import SvgIcon from "../../components/SvgIcon";
 import { useBackgroundStyle } from "../../shell/backgroundStyle";
+import { useToast } from "../../shell/toast";
 import {
   PRESET_WALLPAPERS,
   addCustomWallpapers,
@@ -33,7 +34,7 @@ export default function WallpaperSettings() {
   const backgroundStyle = useBackgroundStyle();
   const isOpaque = backgroundStyle === "opaque";
   const { selection, randomCustom, customs } = useWallpaper();
-  const [status, setStatus] = useState("");
+  const { notify } = useToast();
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -93,12 +94,12 @@ export default function WallpaperSettings() {
     try {
       const added = await addCustomWallpapers(files);
       if (added.length === 0) {
-        setStatus("未检测到有效的图片文件。");
+        notify("未检测到有效的图片文件。");
       } else {
-        setStatus(`已添加 ${added.length} 张背景图片。`);
+        notify(`已添加 ${added.length} 张背景图片。`);
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "导入图片失败。");
+      notify(error instanceof Error ? error.message : "导入图片失败。");
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
@@ -107,9 +108,8 @@ export default function WallpaperSettings() {
   const handleRemove = async (id: string) => {
     try {
       await removeCustomWallpaper(id);
-      setStatus("");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "删除图片失败。");
+      notify(error instanceof Error ? error.message : "删除图片失败。");
     }
   };
 
@@ -147,7 +147,6 @@ export default function WallpaperSettings() {
                         aria-pressed={selected}
                         onClick={() => {
                           selectWallpaper({ kind: "preset", id: preset.id });
-                          setStatus("");
                         }}
                       >
                         <img className="wp-thumb-img" src={preset.url} alt={preset.name} />
@@ -176,7 +175,6 @@ export default function WallpaperSettings() {
                       aria-pressed={isSolidSelected}
                       onClick={() => {
                         selectWallpaper({ kind: "solid" });
-                        setStatus("");
                       }}
                     >
                       <span className="wp-solid-chip" />
@@ -206,7 +204,6 @@ export default function WallpaperSettings() {
                         aria-pressed={selected}
                         onClick={() => {
                           selectWallpaper({ kind: "custom", id: item.id });
-                          setStatus("");
                         }}
                       >
                         <img className="wp-thumb-img" src={item.url} alt={item.name} />
@@ -248,9 +245,7 @@ export default function WallpaperSettings() {
               </div>
             </div>
           }
-        >
-          {status.length > 0 ? <span className="setting-subtitle">{status}</span> : null}
-        </SettingRow>
+        />
 
         <input
           ref={fileInputRef}

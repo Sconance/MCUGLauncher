@@ -13,8 +13,17 @@ import type {
 export const saveSettings = (patch: AppSettingsPatch, expectedRevision: number) =>
   call<SavedInfo>("save_settings", { patch, expectedRevision });
 
-/** 扫描本机可用的 Java 运行时。 */
-export const scanJava = () => call<JavaInfo[]>("scan_java");
+let cachedJavaItems: JavaInfo[] | null = null;
+
+/** 读取本次会话内最近一次扫描到的 Java 列表（无网络/IPC 开销，用于页面重挂载时即时展示）。 */
+export const getCachedJava = (): JavaInfo[] | null => cachedJavaItems;
+
+/** 扫描本机可用的 Java 运行时；`refresh = true` 时强制跳过后端缓存重新扫描。 */
+export const scanJava = async (refresh = false): Promise<JavaInfo[]> => {
+  const result = await call<JavaInfo[]>("scan_java", refresh ? { refresh: true } : undefined);
+  cachedJavaItems = result;
+  return result;
+};
 
 /** 保存自定义数据源地址，可在同一次写入中启用。 */
 export const saveCustomSources = (sources: DataSourceSet, expectedRevision: number, activate = false) =>

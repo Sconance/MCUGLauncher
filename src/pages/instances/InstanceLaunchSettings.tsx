@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { openPathInExplorer, pickFile } from "../../api/commands/pathPicker";
-import { scanJava as scanJavaCommand } from "../../api/commands/settings";
+import { getCachedJava, scanJava as scanJavaCommand } from "../../api/commands/settings";
 import { AppInput, AppTextarea } from "../../components/AppInput";
 import FadeScrollbar from "../../components/FadeScrollbar";
 import { LIMITS } from "../../constants";
@@ -26,7 +26,6 @@ export interface InstanceLaunchForm {
 interface InstanceLaunchSettingsProps {
   form: InstanceLaunchForm;
   inherit: boolean;
-  optionsStatus: string;
   onFormChange: (next: InstanceLaunchForm) => void;
   onInheritChange: (next: boolean) => void;
   onStatusChange: (message: string) => void;
@@ -41,7 +40,6 @@ interface InstanceLaunchSettingsProps {
 export default function InstanceLaunchSettings({
   form,
   inherit,
-  optionsStatus,
   onFormChange,
   onInheritChange,
   onStatusChange,
@@ -51,16 +49,22 @@ export default function InstanceLaunchSettings({
 }: InstanceLaunchSettingsProps) {
   const showJavaArch = useJavaArchShown();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [javaItems, setJavaItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>([]);
+  const [javaItems, setJavaItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>(
+    () => getCachedJava() ?? [],
+  );
   const [javaScanning, setJavaScanning] = useState(false);
-  const [javaScanMessage, setJavaScanMessage] = useState("");
+  const [javaScanMessage, setJavaScanMessage] = useState(() => {
+    const cached = getCachedJava();
+    if (!cached) return "";
+    return cached.length === 0 ? "没有找到可用的 Java。" : `找到 ${cached.length} 个 Java。`;
+  });
   const [javaScannedOnce, setJavaScannedOnce] = useState(false);
 
-  const scanJava = async () => {
+  const scanJava = async (refresh = false) => {
     setJavaScanning(true);
-    setJavaScanMessage("正在扫描本机 Java…");
+    setJavaScanMessage(refresh ? "正在重新扫描本机 Java…" : "正在读取本机 Java…");
     try {
-      const found = await scanJavaCommand();
+      const found = await scanJavaCommand(refresh);
       setJavaItems(found);
       setJavaScanMessage(found.length === 0 ? "没有找到可用的 Java。" : `找到 ${found.length} 个 Java。`);
     } catch (error) {
@@ -73,7 +77,7 @@ export default function InstanceLaunchSettings({
   useEffect(() => {
     if (javaScannedOnce) return;
     setJavaScannedOnce(true);
-    void scanJava();
+    void scanJava(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [javaScannedOnce]);
 
@@ -286,7 +290,6 @@ export default function InstanceLaunchSettings({
               <button type="button" className="btn ghost" onClick={onReload}>
                 重新读取
               </button>
-              <span className="status">{optionsStatus}</span>
             </div>
           </SettingsCard>
 
@@ -338,9 +341,9 @@ export default function InstanceLaunchSettings({
                   type="button"
                   className="btn ghost"
                   disabled={disabled || javaScanning}
-                  onClick={() => void scanJava()}
+                  onClick={() => void scanJava(true)}
                 >
-                  {javaScanning ? "正在扫描…" : "扫描本机 Java"}
+                  {javaScanning ? "正在扫描…" : "重新扫描 Java"}
                 </button>
                 <span className="muted">{javaScanMessage}</span>
               </div>
@@ -384,7 +387,6 @@ export default function InstanceLaunchSettings({
               <button type="button" className="btn primary" onClick={onSave}>
                 保存此实例设置
               </button>
-              <span className="status">{optionsStatus}</span>
             </div>
           </SettingsCard>
         </div>

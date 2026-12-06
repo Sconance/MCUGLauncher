@@ -20,6 +20,7 @@ import PathPrompt from "../components/PathPrompt";
 import { LIMITS } from "../constants";
 import { useFadeSwap } from "../shell/fade";
 import { cleanJavaPath } from "../shell/javaDisplayPreference";
+import { useToast } from "../shell/toast";
 import { useLauncher } from "../state/launcher";
 import type {
   ContentUpdatePreviewInfo,
@@ -70,6 +71,7 @@ interface InstancesPageProps {
 /** 实例页：内容（模组）、启动设置与维护（克隆/导出/卸载/更新）。 */
 export default function InstancesPage({ selectedId, onSelectInstance }: InstancesPageProps) {
   const { overview, accounts, instances: instanceCatalog, mods, refreshState } = useLauncher();
+  const { notify } = useToast();
   const [internalSelected, setInternalSelected] = useState("");
   const selected = selectedId !== undefined ? selectedId : internalSelected;
   /** 被嵌入左右栏页面（实例管理器）时隐藏实例选择行，标签改为胶囊样式 */
@@ -85,9 +87,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     if (!active) return;
     setIndicator({ left: active.offsetLeft, width: active.offsetWidth });
   }, [tab]);
-  const [status, setStatus] = useState("");
   const [options, setOptions] = useState<LaunchOptionsInfo | null>(null);
-  const [optionsStatus, setOptionsStatus] = useState("");
   const [form, setForm] = useState<InstanceLaunchForm>(EMPTY_FORM);
   const [inherit, setInherit] = useState(false);
   const [uninstall, setUninstall] = useState<UninstallPreviewInfo | null>(null);
@@ -111,9 +111,8 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     }
   }, [instanceCatalog, overview, selected]);
 
-  const loadOptions = useCallback(async (instanceId: string) => {
+  const loadOptions = useCallback(async (instanceId: string, announce = false) => {
     if (instanceId.length === 0) return;
-    setOptionsStatus("正在读取启动设置…");
     const info = await readLaunchOptionsCommand(instanceId);
     setOptions(info);
     setInherit(info.inherited);
@@ -130,8 +129,8 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
       server: info.settings.server,
       jvmArguments: info.settings.jvmArguments,
     });
-    setOptionsStatus("");
-  }, []);
+    if (announce) notify("已重新读取实例启动设置。");
+  }, [notify]);
 
   useEffect(() => {
     if (selected.length === 0) return;
@@ -140,7 +139,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
 
   const refresh = async () => {
     await refreshState();
-    setStatus("状态已刷新。");
+    notify("状态已刷新。");
   };
 
   const changeInstance = async (instanceId: string) => {
@@ -150,57 +149,55 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     setUpdates(null);
     setUpdatePreview(null);
     setConfirmed(false);
-    setStatus("正在切换实例…");
     const result = await selectInstanceCommand(instanceId);
     await refreshState();
-    setStatus(result.message);
+    notify(result.message);
   };
 
   const launch = async () => {
     if (selected.length === 0) return;
-    setStatus("正在准备启动…");
+    notify("正在准备启动…");
     const result = await launchGame(selected, overview?.activeAccountId ?? accounts?.[0]?.id ?? "");
-    setStatus(`启动请求已接受：${result.sessionId}`);
+    notify(`启动请求已接受：${result.sessionId}`);
   };
 
   const toggleMod = async (modId: string, enabled: boolean) => {
     const result = await toggleModCommand(selected, modId, enabled);
     await refreshState();
-    setStatus(result.message);
+    notify(result.message);
   };
 
   const deleteMod = async (modId: string, name: string) => {
     const result = await deleteModCommand(selected, modId);
     await refreshState();
-    setStatus(`${result.message} ${name}`);
+    notify(`${result.message} ${name}`);
   };
 
   const saveOptions = async () => {
     if (!options) {
-      setOptionsStatus("请先重新读取此实例的启动设置。");
+      notify("请先重新读取此实例的启动设置。");
       return;
     }
     const name = form.displayName.trim();
     if (name.length === 0 || name.length > LIMITS.displayNameMax) {
-      setOptionsStatus(`实例显示名需为 1–${LIMITS.displayNameMax} 个字符。`);
+      notify(`实例显示名需为 1–${LIMITS.displayNameMax} 个字符。`);
       return;
     }
     const ram = Number.parseInt(form.ram, 10);
     if (!Number.isFinite(ram) || ram < LIMITS.ramMin || ram > LIMITS.ramMax) {
-      setOptionsStatus(`内存需在 ${LIMITS.ramMin}–${LIMITS.ramMax} MB 之间。`);
+      notify(`内存需在 ${LIMITS.ramMin}–${LIMITS.ramMax} MB 之间。`);
       return;
     }
     const width = Number.parseInt(form.width, 10);
     if (!Number.isFinite(width) || width < LIMITS.windowWidthMin || width > LIMITS.windowWidthMax) {
-      setOptionsStatus(`窗口宽需在 ${LIMITS.windowWidthMin}–${LIMITS.windowWidthMax} 之间。`);
+      notify(`窗口宽需在 ${LIMITS.windowWidthMin}–${LIMITS.windowWidthMax} 之间。`);
       return;
     }
     const height = Number.parseInt(form.height, 10);
     if (!Number.isFinite(height) || height < LIMITS.windowHeightMin || height > LIMITS.windowHeightMax) {
-      setOptionsStatus(`窗口高需在 ${LIMITS.windowHeightMin}–${LIMITS.windowHeightMax} 之间。`);
+      notify(`窗口高需在 ${LIMITS.windowHeightMin}–${LIMITS.windowHeightMax} 之间。`);
       return;
     }
-    setOptionsStatus("正在保存…");
     const result = await saveLaunchOptionsCommand(
       options.token,
       selected,
@@ -220,17 +217,17 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
       inherit,
     );
     await refreshState();
-    setOptionsStatus(result.message);
+    notify(result.message);
   };
 
   const clone = async () => {
     const name = cloneName.trim();
     if (name.length === 0) {
-      setStatus("请填写新实例名称。");
+      notify("请填写新实例名称。");
       return;
     }
     await cloneInstanceCommand(selected, name);
-    setStatus("克隆请求已提交，请查看任务列表。");
+    notify("克隆请求已提交，请查看任务列表。");
   };
 
   const previewUninstall = async () => {
@@ -246,13 +243,13 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     setConfirmed(false);
     await applyUninstallCommand(planId);
     await refreshState();
-    setStatus("卸载请求已提交，请在系统确认框核对。");
+    notify("卸载请求已提交，请在系统确认框核对。");
   };
 
   const checkUpdates = async () => {
     setUpdates(null);
     setUpdatePreview(null);
-    setStatus("正在检查内容更新…");
+    notify("正在检查内容更新…");
     const info = await checkUpdatesCommand(selected);
     setUpdates(info);
     setSelectedUpdates(info.items.filter((item) => item.available).map((item) => item.id));
@@ -261,11 +258,11 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
   const previewUpdates = async () => {
     if (!updates) return;
     if (selectedUpdates.length === 0) {
-      setStatus("请先选择更新项目。");
+      notify("请先选择更新项目。");
       return;
     }
     setUpdatePreview(null);
-    setStatus("正在解析更新及必需依赖…");
+    notify("正在解析更新及必需依赖…");
     const preview = await previewUpdatesCommand(updates.checkId);
     setUpdatePreview(preview);
   };
@@ -276,7 +273,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     setUpdatePreview(null);
     await applyUpdatesCommand(planId);
     await refreshState();
-    setStatus("更新任务已加入队列。");
+    notify("更新任务已加入队列。");
   };
 
   const instances = instanceCatalog ? validInstances(instanceCatalog.items) : [];
@@ -307,7 +304,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
             type="button"
             className="btn ghost"
             disabled={!current}
-            onClick={() => void openFolderCommand("version").then((result) => setStatus(result.message))}
+            onClick={() => void openFolderCommand("version").then((result) => notify(result.message))}
           >
             版本文件夹
           </button>
@@ -405,12 +402,11 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
           <InstanceLaunchSettings
             form={form}
             inherit={inherit}
-            optionsStatus={optionsStatus}
             onFormChange={setForm}
             onInheritChange={setInherit}
-            onStatusChange={setOptionsStatus}
+            onStatusChange={notify}
             onSave={() => void saveOptions()}
-            onReload={() => void loadOptions(selected)}
+            onReload={() => void loadOptions(selected, true)}
             onFallbackPickJava={() => setJavaPrompt(true)}
           />
         ) : null}
@@ -586,7 +582,6 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
                     <p className="muted">尚未生成更新预览。</p>
                   )}
                 </div>
-                <p className="status">{status}</p>
               </div>
             </div>
           </section>
@@ -602,7 +597,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
           onCancel={() => setJavaPrompt(false)}
           onConfirm={(path) => {
             setForm({ ...form, java: path });
-            setOptionsStatus("已选择 Java 路径，保存后生效。");
+            notify("已选择 Java 路径，保存后生效。");
             setJavaPrompt(false);
           }}
         />
@@ -618,7 +613,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
           onConfirm={(path) => {
             setExportPrompt(false);
             void exportInstanceCommand(selected, path, exportServers, exportSaves).then((result) =>
-              setStatus(result.message),
+              notify(result.message),
             );
           }}
         />

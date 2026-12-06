@@ -1,0 +1,308 @@
+/* ---------- 模组版本：PCL2 风格大版本药丸条 + 加载器/版本折叠抽屉 ---------- */
+
+.dl-ver-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dl-ver-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-line);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 56%);
+}
+
+.dl-ver-pill {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-accent-dark);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.dl-ver-pill:hover {
+  background: var(--app-accent-wash);
+  color: var(--app-accent-deep);
+}
+
+.dl-ver-pill.is-active {
+  background: var(--app-accent);
+  color: #ffffff;
+}
+
+.dl-ver-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 2px 4px 2px 2px;
+}
+
+.dl-ver-group {
+  flex: none;
+  border: 1px solid var(--app-line);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 58%);
+  overflow: hidden;
+  transition: border-color 120ms ease;
+}
+
+.dl-ver-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--app-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.dl-ver-group-head:hover {
+  background: rgb(20 30 42 / 4%);
+}
+
+.dl-ver-group-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--app-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-ver-group-count {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(20 30 42 / 7%);
+  color: var(--app-ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.dl-ver-group-caret {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--app-ink-3);
+  transition: transform 160ms ease;
+}
+
+.dl-ver-group.is-open .dl-ver-group-caret {
+  transform: rotate(180deg);
+}
+
+.dl-ver-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.22, 0.88, 0.3, 1),
+    opacity 160ms ease;
+}
+
+.dl-ver-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.dl-ver-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.dl-ver-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid rgb(20 30 42 / 6%);
+}
+
+.dl-ver-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px 4px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-ink);
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.dl-ver-row:hover {
+  background: rgb(20 30 42 / 5%);
+}
+
+.dl-ver-row.is-selected {
+  background: var(--app-accent-tint);
+  color: var(--app-accent-deep);
+}
+
+.dl-ver-row-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dl-ver-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dl-ver-row-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-ver-row-file {
+  font-size: 10.5px;
+  color: var(--app-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-ver-row.is-selected .dl-ver-row-file {
+  color: var(--app-accent-dark);
+}
+
+.dl-ver-row-dl {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--app-line);
+  border-radius: 7px;
+  background: rgb(255 255 255 / 72%);
+  color: var(--app-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
+}
+
+.dl-ver-row-dl .svg-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.dl-ver-row-dl:hover {
+  border-color: var(--app-accent);
+  background: var(--app-accent);
+  color: #fff;
+}
+
+.dl-ver-row-dl:active {
+  transform: translateY(1px);
+}
+
+.dl-ver-row.is-selected .dl-ver-row-dl {
+  border-color: rgb(37 150 230 / 28%);
+  background: rgb(255 255 255 / 88%);
+  color: var(--app-accent-deep);
+}
+
+.dl-ver-row.is-selected .dl-ver-row-dl:hover {
+  border-color: var(--app-accent);
+  background: var(--app-accent);
+  color: #fff;
+}
+
+/* ---------- 搜索结果 / 翻页 / 版本列表：自上而下波状级联显现 ---------- */
+
+@keyframes dl-wave-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dl-wave-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(14px) scale(0.988);
+  }
+}
+
+.dl-wave-item {
+  --wave-index: 0;
+  animation: dl-wave-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--wave-index, 0) * 30ms);
+}
+
+.is-exiting .dl-wave-item {
+  pointer-events: none;
+  animation: dl-wave-exit 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation-delay: calc(var(--wave-index, 0) * 18ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-wave-item,
+  .is-exiting .dl-wave-item,
+  .dl-filter-pop,
+  .dl-filter-pop.is-closing,
+  .dl-picker-pop,
+  .dl-picker-pop.is-closing {
+    animation: none;
+  }
+
+  .dl-ver-collapse,
+  .dl-picker-caret {
+    transition: none;
+  }
+}

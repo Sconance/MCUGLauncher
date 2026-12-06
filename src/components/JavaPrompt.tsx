@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { scanJava as scanJavaCommand } from "../api/commands/settings";
+import { getCachedJava, scanJava as scanJavaCommand } from "../api/commands/settings";
 import { AppInput } from "./AppInput";
 import Field from "./Field";
 import Modal from "./Modal";
@@ -19,15 +19,21 @@ interface JavaPromptProps {
 export default function JavaPrompt({ initial, onCancel, onConfirm }: JavaPromptProps) {
   const showJavaArch = useJavaArchShown();
   const [value, setValue] = useState(() => cleanJavaPath(initial ?? ""));
-  const [items, setItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>([]);
+  const [items, setItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>(
+    () => getCachedJava() ?? [],
+  );
   const [scanning, setScanning] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() => {
+    const cached = getCachedJava();
+    if (!cached) return "";
+    return cached.length === 0 ? "没有找到可用的 Java。" : `找到 ${cached.length} 个 Java。`;
+  });
 
-  const scan = async () => {
+  const scan = async (refresh = false) => {
     setScanning(true);
-    setMessage("正在扫描本机 Java…");
+    setMessage(refresh ? "正在重新扫描本机 Java…" : "正在读取本机 Java…");
     try {
-      const found = await scanJavaCommand();
+      const found = await scanJavaCommand(refresh);
       setItems(found);
       setMessage(found.length === 0 ? "没有找到可用的 Java。" : `找到 ${found.length} 个 Java。`);
     } catch (error) {
@@ -37,9 +43,9 @@ export default function JavaPrompt({ initial, onCancel, onConfirm }: JavaPromptP
     }
   };
 
-  // 打开弹层就扫描一次，列表不会因为第一次打开而空着。
+  // 打开弹层就优先读取缓存，避免列表空着或反复全盘扫描。
   useEffect(() => {
-    void scan();
+    void scan(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -81,8 +87,8 @@ export default function JavaPrompt({ initial, onCancel, onConfirm }: JavaPromptP
           </Field>
 
           <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="btn ghost" disabled={scanning} onClick={() => void scan()}>
-              {scanning ? "正在扫描…" : "扫描本机 Java"}
+            <button type="button" className="btn ghost" disabled={scanning} onClick={() => void scan(true)}>
+              {scanning ? "正在扫描…" : "重新扫描 Java"}
             </button>
             <span className="muted">{message}</span>
           </div>

@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
@@ -15,9 +15,9 @@ use serde::Deserialize;
 use tempfile::TempDir;
 
 use super::{
-    java_runtime::JavaRuntime,
+    java_runtime::{JavaRuntime, strip_verbatim_prefix},
     launch_profile::{Argument, ArgumentValue, VersionProfile},
-    vanilla_download::{Library, Rule, library_path, safe_component},
+    vanilla_download::{Library, Rule, library_path, maven_library_path, safe_component},
 };
 
 pub struct PlayerProfile {
@@ -67,6 +67,7 @@ struct LegacyAsset {
 pub struct LaunchOptions<'a> {
     pub root: &'a Path,
     pub version_dir: &'a Path,
+    pub natives_fallback_dir: Option<&'a Path>,
     pub java: &'a JavaRuntime,
     pub player: &'a PlayerProfile,
     pub ram_mb: u32,
@@ -117,17 +118,38 @@ impl PreparedLaunch {
         let log = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(log_path)?;
+            .open(log_path)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("无法创建游戏日志文件 {}：{error}", log_path.display()),
+                )
+            })?;
         let stderr = log.try_clone()?;
-        if let Some(language) = self.language {
-            set_language(self.command.get_current_dir().unwrap(), language)?;
+        if let Some(language) = self.language
+            && let Err(error) = set_language(self.command.get_current_dir().unwrap(), language)
+        {
+            // 若游戏目录受系统权限限制只读，自动设语言不应阻断游戏启动。
+            eprintln!("[mcugl] 无法写入 options.txt 语言设置：{error}");
         }
+        let program = self.command.get_program().to_string_lossy().into_owned();
+        let cwd = self
+            .command
+            .get_current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
         let child = self
             .command
             .stdin(Stdio::null())
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(stderr))
-            .spawn()?;
+            .spawn()
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("无法启动 Java 进程（{program}，工作目录：{cwd}）：{error}"),
+                )
+            })?;
         Ok((child, self.natives))
     }
 }
@@ -142,10 +164,14 @@ pub(crate) fn prepare_launch(
     } else {
         env::consts::OS
     };
-    let natives = tempfile::Builder::new()
-        .prefix(".mcug-natives-")
-        .tempdir_in(options.version_dir)?;
-    let assets = options.root.join("assets");
+    let root = strip_verbatim_prefix(options.root);
+    let version_dir = strip_verbatim_prefix(options.version_dir);
+    let game_dir = resolve_game_dir(&root, &version_dir);
+    ensure_game_dir_writable(&game_dir)?;
+    let java_executable = strip_verbatim_prefix(&options.java.executable);
+    let natives = create_natives_dir(&version_dir, options.natives_fallback_dir)?;
+    let natives_path = strip_verbatim_prefix(natives.path());
+    let assets = root.join("assets");
     let index_id = version
         .asset_index
         .as_ref()
@@ -158,11 +184,22 @@ pub(crate) fn prepare_launch(
             "资源索引 ID 无效。",
         ));
     }
-    let game_assets = prepare_assets(&assets, index_id, options.root)?;
+    let game_assets = prepare_assets(&assets, index_id, &root)?;
     let mut jars = Vec::new();
     for library in launch_libraries(version, platform, options.java) {
         if let Some(artifact) = &library.downloads.artifact {
-            jars.push(require_file(library_path(artifact, options.root)?)?);
+            let jar_path = if artifact.has_path() {
+                library_path(artifact, &root)?
+            } else {
+                maven_library_path(&library.name, None, &root)?
+            };
+            jars.push(require_file(jar_path)?);
+        } else if library.natives.is_empty() && !library.name.trim().is_empty() {
+            jars.push(require_file(maven_library_path(
+                &library.name,
+                None,
+                &root,
+            )?)?);
         }
         if let Some(classifier) = library.natives.get(platform) {
             let bits = if matches!(options.java.arch.as_str(), "x86" | "i386" | "i686" | "arm") {
@@ -171,23 +208,23 @@ pub(crate) fn prepare_launch(
                 "64"
             };
             let classifier = classifier.replace("${arch}", bits);
-            let artifact = library
-                .downloads
-                .classifiers
-                .get(&classifier)
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("缺少原生库描述：{classifier}"),
-                    )
-                })?;
-            extract_natives(&library_path(artifact, options.root)?, natives.path())?;
+            let native_path = if let Some(artifact) = library.downloads.classifiers.get(&classifier)
+                && artifact.has_path()
+            {
+                library_path(artifact, &root)?
+            } else if !library.name.trim().is_empty() {
+                maven_library_path(&library.name, Some(&classifier), &root)?
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("缺少原生库描述：{classifier}"),
+                ));
+            };
+            extract_natives(&native_path, &natives_path)?;
         }
     }
     let base_jar = require_file(
-        options
-            .root
-            .join("versions")
+        root.join("versions")
             .join(&version.jar)
             .join(format!("{}.jar", version.jar)),
     )?;
@@ -216,15 +253,12 @@ pub(crate) fn prepare_launch(
         ("profile_properties", "{}".into()),
         ("version_name", version.id.clone().into()),
         ("version_type", version.kind.clone().into()),
-        ("game_directory", options.root.as_os_str().into()),
+        ("game_directory", game_dir.as_os_str().into()),
         ("assets_root", assets.as_os_str().into()),
         ("game_assets", game_assets.into_os_string()),
         ("assets_index_name", index_id.into()),
-        ("natives_directory", natives.path().as_os_str().into()),
-        (
-            "library_directory",
-            options.root.join("libraries").into_os_string(),
-        ),
+        ("natives_directory", natives_path.as_os_str().into()),
+        ("library_directory", root.join("libraries").into_os_string()),
         ("classpath", classpath),
         (
             "classpath_separator",
@@ -235,9 +269,9 @@ pub(crate) fn prepare_launch(
         ("resolution_width", options.width.to_string().into()),
         ("resolution_height", options.height.to_string().into()),
     ]);
-    let mut command = Command::new(&options.java.executable);
+    let mut command = Command::new(&java_executable);
     command
-        .current_dir(options.root)
+        .current_dir(&game_dir)
         .arg(format!("-Xmx{}M", options.ram_mb));
     #[cfg(windows)]
     {
@@ -254,7 +288,7 @@ pub(crate) fn prepare_launch(
         resolve_arguments(&args.game, platform, options.java, &fields)?
     } else {
         let mut native_path = OsString::from("-Djava.library.path=");
-        native_path.push(natives.path());
+        native_path.push(&natives_path);
         command
             .arg(native_path)
             .arg("-cp")
@@ -462,6 +496,7 @@ mod option_tests {
                 LaunchOptions {
                     root: root.path(),
                     version_dir: &version_dir,
+                    natives_fallback_dir: None,
                     java: &java,
                     player: &player,
                     ram_mb: 4096,
@@ -505,9 +540,6 @@ fn launch_libraries<'a>(
         .libraries
         .iter()
         .filter(|library| allowed(library.rules.as_deref(), platform, java));
-    if !version.inherits {
-        return allowed.collect();
-    }
     let mut seen = HashSet::new();
     let mut selected: Vec<_> = allowed
         .rev()
@@ -636,7 +668,13 @@ fn require_file(path: PathBuf) -> io::Result<PathBuf> {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
-    serde_json::from_reader(File::open(path)?).map_err(|error| {
+    let file = File::open(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("无法打开文件 {}：{error}", path.display()),
+        )
+    })?;
+    serde_json::from_reader(file).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}：{error}", path.display()),
@@ -645,7 +683,20 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
 }
 
 fn prepare_assets(assets: &Path, id: &str, root: &Path) -> io::Result<PathBuf> {
-    let index: LegacyIndex = read_json(&assets.join("indexes").join(format!("{id}.json")))?;
+    let index_path = assets.join("indexes").join(format!("{id}.json"));
+    let index: LegacyIndex = read_json(&index_path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "缺少资源索引文件 {}，请先补全或重新下载该版本。",
+                    index_path.display()
+                ),
+            )
+        } else {
+            error
+        }
+    })?;
     let virtual_dir = assets.join("virtual").join(id);
     let resources = root.join("resources");
     for (name, asset) in index.objects {
@@ -685,8 +736,22 @@ fn prepare_assets(assets: &Path, id: &str, root: &Path) -> io::Result<PathBuf> {
             {
                 continue;
             }
-            fs::create_dir_all(target.parent().unwrap())?;
-            fs::copy(&source, target)?;
+            fs::create_dir_all(target.parent().unwrap()).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("无法创建资源目录 {}：{error}", target.display()),
+                )
+            })?;
+            fs::copy(&source, &target).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "无法复制资源文件 {} -> {}：{error}",
+                        source.display(),
+                        target.display()
+                    ),
+                )
+            })?;
         }
     }
     Ok(if index.virtual_assets {
@@ -698,8 +763,105 @@ fn prepare_assets(assets: &Path, id: &str, root: &Path) -> io::Result<PathBuf> {
     })
 }
 
+/// 判断实例目录是否采用版本隔离（兼容 PCL2 / HMCL / Prism / 整合包常见目录结构）。
+pub(crate) fn is_isolated_instance(version_dir: &Path) -> bool {
+    let pcl_setup = version_dir.join("PCL").join("Setup.ini");
+    if let Ok(content) = fs::read_to_string(&pcl_setup) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if let Some(value) = trimmed.strip_prefix("VersionArgumentIndieV2:") {
+                // PCL2: 1 = 开启版本隔离，2 = 关闭版本隔离
+                match value.trim() {
+                    "1" => return true,
+                    "2" => return false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    [
+        "mods",
+        "config",
+        "saves",
+        "resourcepacks",
+        "shaderpacks",
+        "PCL",
+    ]
+    .iter()
+    .any(|dir| version_dir.join(dir).is_dir())
+        || ["options.txt", "hmclversion.cfg"]
+            .iter()
+            .any(|file| version_dir.join(file).is_file())
+}
+
+pub(crate) fn resolve_game_dir(root: &Path, version_dir: &Path) -> PathBuf {
+    if is_isolated_instance(version_dir) {
+        version_dir.to_path_buf()
+    } else {
+        root.to_path_buf()
+    }
+}
+
+fn ensure_game_dir_writable(game_dir: &Path) -> io::Result<()> {
+    match tempfile::Builder::new()
+        .prefix(".mcug-write-probe-")
+        .tempfile_in(game_dir)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "游戏目录 {} 无写入权限（拒绝访问）。如果你是在受限/沙箱终端中运行启动器，请改在系统普通终端运行，或检查目录权限。",
+                game_dir.display()
+            ),
+        )),
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!("无法写入游戏目录 {}：{error}", game_dir.display()),
+        )),
+    }
+}
+
+/// 创建原生库临时解压目录。
+///
+/// 优先放在实例目录下；若实例目录位于受 Windows 权限/防勒索保护的路径
+/// （例如 `%APPDATA%\.minecraft\versions\...` 返回 `os error 5`），
+/// 则依次回退到启动器可写数据目录和系统临时目录。
+fn create_natives_dir(version_dir: &Path, fallback_dir: Option<&Path>) -> io::Result<TempDir> {
+    match tempfile::Builder::new()
+        .prefix(".mcug-natives-")
+        .tempdir_in(version_dir)
+    {
+        Ok(dir) => Ok(dir),
+        Err(primary_error) => {
+            eprintln!(
+                "[mcugl] 无法在实例目录 {} 创建原生库临时目录（{primary_error}），尝试回退目录。",
+                version_dir.display()
+            );
+            if let Some(fallback) = fallback_dir
+                && fs::create_dir_all(fallback).is_ok()
+                && let Ok(dir) = tempfile::Builder::new()
+                    .prefix("mcug-natives-")
+                    .tempdir_in(fallback)
+            {
+                return Ok(dir);
+            }
+            tempfile::Builder::new()
+                .prefix("mcug-natives-")
+                .tempdir()
+                .map_err(|_| primary_error)
+        }
+    }
+}
+
 fn extract_natives(path: &Path, destination: &Path) -> io::Result<()> {
-    let mut archive = zip::ZipArchive::new(File::open(path)?)?;
+    let file = File::open(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("缺少原生库文件 {}：{error}", path.display()),
+        )
+    })?;
+    let mut archive = zip::ZipArchive::new(file)?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let Some(path) = entry.enclosed_name() else {
@@ -724,7 +886,13 @@ fn extract_natives(path: &Path, destination: &Path) -> io::Result<()> {
             ));
         }
         let expected = entry.size();
-        let mut file = File::create(destination.join(name))?;
+        let dest_path = destination.join(name);
+        let mut file = File::create(&dest_path).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("无法解压原生库 {}：{error}", dest_path.display()),
+            )
+        })?;
         if io::copy(&mut entry.by_ref().take(expected + 1), &mut file)? != expected {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -733,6 +901,147 @@ fn extract_natives(path: &Path, destination: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// 从游戏输出日志末尾提取最关键的崩溃原因，便于在 toast 中直接展示。
+pub(crate) fn diagnose_crash_log(path: &Path) -> Option<String> {
+    const MAX_READ_BYTES: u64 = 128 * 1024;
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok().map(|meta| meta.len()).unwrap_or(0);
+    if len > MAX_READ_BYTES {
+        let _ = file.seek(SeekFrom::Start(len - MAX_READ_BYTES));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_READ_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    diagnose_crash_text(&text)
+}
+
+fn diagnose_crash_text(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+
+    // 1. 文件/目录权限拒绝（如 AppData / 受控文件夹 / 只读目录）
+    for line in &lines {
+        if let Some((_, rest)) = line.split_once("AccessDeniedException:") {
+            let target = truncate_reason(rest.trim(), 96);
+            return Some(if target.is_empty() {
+                "游戏目录无写入权限（AccessDeniedException），请检查目录权限或更换游戏目录".into()
+            } else {
+                format!("游戏目录无写入权限（拒绝访问：{target}），请检查目录权限或更换游戏目录")
+            });
+        }
+        if let Some((_, rest)) = line.split_once("Could not create directory ") {
+            let target = truncate_reason(rest.trim(), 96);
+            return Some(format!(
+                "无法创建游戏目录（{target}），请检查目录写入权限或更换游戏目录"
+            ));
+        }
+    }
+
+    // 2. 内存不足
+    if lines.iter().any(|line| {
+        line.contains("OutOfMemoryError")
+            || line.contains("Could not reserve enough space")
+            || line.contains("There is insufficient memory")
+    }) {
+        return Some(
+            "内存不足（OutOfMemoryError），请在启动设置中调大最大内存或关闭其他程序".into(),
+        );
+    }
+
+    // 3. Java 版本不兼容
+    if lines.iter().any(|line| {
+        line.contains("UnsupportedClassVersionError")
+            || line.contains("has been compiled by a more recent version of the Java Runtime")
+    }) {
+        return Some(
+            "Java 版本不兼容（UnsupportedClassVersionError），请切换到该版本要求的 Java".into(),
+        );
+    }
+
+    // 4. 无效 JVM 参数
+    for line in &lines {
+        if let Some((_, opt)) = line
+            .split_once("Unrecognized option:")
+            .or_else(|| line.split_once("Unrecognized VM option"))
+        {
+            let opt = truncate_reason(opt.trim(), 60);
+            return Some(if opt.is_empty() {
+                "JVM 启动参数无效，请检查自定义 JVM 参数".into()
+            } else {
+                format!("JVM 启动参数无效（{opt}），请检查自定义 JVM 参数")
+            });
+        }
+    }
+
+    // 5. 模组冲突或缺少前置
+    if lines.iter().any(|line| {
+        line.contains("ModResolutionException")
+            || line.contains("Incompatible mods found")
+            || line.contains("Missing or unsupported mandatory dependencies")
+            || line.contains("ModLoadingException")
+    }) {
+        return Some("模组加载冲突或缺少前置模组，请检查已安装的模组".into());
+    }
+
+    // 6. 显卡 / OpenGL / GLFW / SDL 初始化失败
+    if lines.iter().any(|line| {
+        line.contains("GLFW error")
+            || line.contains("Pixel format not accelerated")
+            || line.contains("Couldn't set pixel format")
+            || line.contains("No OpenGL context")
+            || line.contains("Failed to create window")
+    }) {
+        return Some("显卡驱动或图形界面（OpenGL/GLFW）初始化失败，请更新显卡驱动".into());
+    }
+
+    // 7. 缺少主类或依赖
+    for line in &lines {
+        if line.contains("Could not find or load main class")
+            || line.contains("ClassNotFoundException:")
+            || line.contains("NoClassDefFoundError:")
+        {
+            return Some(format!(
+                "缺少主类或运行库（{}），请检查实例完整性",
+                truncate_reason(line, 96)
+            ));
+        }
+    }
+
+    // 8. 兜底：提取最后一条 Caused by，或 Crash Report 中的异常首行
+    if let Some(caused) = lines
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_prefix("Caused by:").map(str::trim))
+        .filter(|value| !value.is_empty())
+    {
+        return Some(truncate_reason(caused, 110));
+    }
+
+    for window in lines.windows(2) {
+        if window[0].starts_with("Description:") && !window[1].starts_with("--") {
+            return Some(truncate_reason(window[1], 110));
+        }
+    }
+
+    None
+}
+
+fn truncate_reason(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
 }
 
 #[cfg(test)]
@@ -752,5 +1061,80 @@ mod tests {
             args[1],
             "-DignoreList=client-extra,neoforge-21.4.161.jar,1.21.4.jar"
         );
+    }
+
+    #[test]
+    fn natives_dir_falls_back_when_version_dir_is_not_writable() {
+        let root = TempDir::new().unwrap();
+        let blocked = root.path().join("blocked-version-dir");
+        fs::write(&blocked, b"not-a-directory").unwrap();
+        let fallback = root.path().join("fallback-natives");
+
+        let natives = create_natives_dir(&blocked, Some(&fallback)).unwrap();
+        assert!(natives.path().starts_with(&fallback));
+        assert!(natives.path().is_dir());
+    }
+
+    #[test]
+    fn diagnoses_common_minecraft_crash_reasons() {
+        let access_denied = "Caused by: java.nio.file.AccessDeniedException: C:\\Users\\Ecmon\\AppData\\Roaming\\.minecraft\\downloads\n";
+        let reason = diagnose_crash_text(access_denied).unwrap();
+        assert!(reason.contains("游戏目录无写入权限"));
+        assert!(reason.contains("downloads"));
+
+        let oom = "java.lang.OutOfMemoryError: Java heap space\n";
+        assert!(diagnose_crash_text(oom).unwrap().contains("内存不足"));
+
+        let bad_java = "java.lang.UnsupportedClassVersionError: net/minecraft/client/main/Main has been compiled by a more recent version of the Java Runtime\n";
+        assert!(
+            diagnose_crash_text(bad_java)
+                .unwrap()
+                .contains("Java 版本不兼容")
+        );
+    }
+
+    #[test]
+    fn resolves_maven_only_libraries_without_downloads_field() {
+        let root = TempDir::new().unwrap();
+        let path =
+            maven_library_path("net.fabricmc:fabric-loader:0.16.10", None, root.path()).unwrap();
+        assert_eq!(
+            path,
+            root.path()
+                .join("libraries/net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar")
+        );
+        let native = maven_library_path(
+            "org.lwjgl:lwjgl:3.3.3",
+            Some("natives-windows"),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            native,
+            root.path()
+                .join("libraries/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar")
+        );
+    }
+
+    #[test]
+    fn detects_isolated_instances_and_respects_pcl_setup() {
+        let root = TempDir::new().unwrap();
+        let plain = root.path().join("versions/1.21.4");
+        fs::create_dir_all(&plain).unwrap();
+        assert_eq!(resolve_game_dir(root.path(), &plain), root.path());
+
+        let modded = root.path().join("versions/Fabulously Optimized-26.3");
+        fs::create_dir_all(modded.join("mods")).unwrap();
+        assert_eq!(resolve_game_dir(root.path(), &modded), modded);
+
+        let pcl_disabled = root.path().join("versions/pcl-shared");
+        fs::create_dir_all(pcl_disabled.join("PCL")).unwrap();
+        fs::create_dir_all(pcl_disabled.join("mods")).unwrap();
+        fs::write(
+            pcl_disabled.join("PCL/Setup.ini"),
+            "VersionArgumentIndieV2:2\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_game_dir(root.path(), &pcl_disabled), root.path());
     }
 }

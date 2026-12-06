@@ -15,7 +15,7 @@ use sha1::{Digest, Sha1};
 use super::{
     file_download::{FileIntegrity, download_file, verify_file},
     java_runtime::select_java,
-    vanilla_download::download_vanilla,
+    vanilla_download::{download_vanilla, safe_component},
 };
 
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -59,6 +59,7 @@ struct ClientArtifact {
 
 pub(super) struct Installer<'a> {
     pub id: &'a str,
+    pub target_name: &'a str,
     pub url: &'a str,
     pub flag: &'a str,
     pub identifies: fn(&str) -> bool,
@@ -75,7 +76,14 @@ pub(super) fn install(
 ) -> io::Result<()> {
     let versions_dir = root.join("versions");
     let profile_id = spec.id;
-    let destination = versions_dir.join(profile_id);
+    let target_name = spec.target_name;
+    if !safe_component(target_name) {
+        return Err(invalid("实例名称无效。"));
+    }
+    if target_name.eq_ignore_ascii_case(minecraft) {
+        return Err(invalid("带加载器的实例名称不能与原版版本号相同。"));
+    }
+    let destination = versions_dir.join(target_name);
     ensure_absent(&destination)?;
     fs::create_dir_all(&versions_dir)?;
     let staging = tempfile::Builder::new()
@@ -128,8 +136,25 @@ pub(super) fn install(
     let installed = launcher.join("versions").join(profile_id);
     let installed_json = installed.join(format!("{profile_id}.json"));
     let profile: VersionProfile =
-        serde_json::from_reader(fs::File::open(installed_json)?).map_err(io::Error::from)?;
+        serde_json::from_reader(fs::File::open(&installed_json)?).map_err(io::Error::from)?;
     validate_profile(&profile, profile_id, minecraft, spec.identifies)?;
+    if target_name != profile_id {
+        let mut raw: serde_json::Value =
+            serde_json::from_reader(fs::File::open(&installed_json)?).map_err(io::Error::from)?;
+        if let Some(object) = raw.as_object_mut() {
+            object.insert(
+                "id".into(),
+                serde_json::Value::String(target_name.to_owned()),
+            );
+        }
+        let target_json = installed.join(format!("{target_name}.json"));
+        serde_json::to_writer(fs::File::create(&target_json)?, &raw).map_err(io::Error::other)?;
+        fs::remove_file(&installed_json)?;
+        let installed_jar = installed.join(format!("{profile_id}.jar"));
+        if installed_jar.is_file() {
+            fs::rename(&installed_jar, installed.join(format!("{target_name}.jar")))?;
+        }
+    }
 
     report("publishingLibraries", None)?;
     publish_libraries(

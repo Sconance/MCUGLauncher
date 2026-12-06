@@ -61,7 +61,7 @@ export default function DeveloperSettings({ active }: DeveloperSettingsProps) {
   const forceTasks = useTopStatusForced("tasks");
   const showReleaseTime = useVanillaReleaseTimeShown();
   const showJavaArch = useJavaArchShown();
-  const { say, statusAt } = useSettingsStatus();
+  const { say } = useSettingsStatus();
   const [log, setLog] = useState("");
   const [escapeEnabled, setEscapeEnabled] = useState(false);
   const [escapeShortcut, setEscapeShortcutState] = useState(DEFAULT_ESCAPE_SHORTCUT);
@@ -288,9 +288,7 @@ export default function DeveloperSettings({ active }: DeveloperSettingsProps) {
             </div>
           }
         >
-          <span className="setting-subtitle">
-            {statusAt("developer:logs") || "读取最新运行日志或打开日志所在目录"}
-          </span>
+          <span className="setting-subtitle">读取最新运行日志或打开日志所在目录</span>
         </SettingRow>
         <AppTextarea className="log-box" readOnly value={log} />
       </SettingsCard>

@@ -331,9 +331,45 @@
 }
 
 .instance-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 13px;
   font-weight: 700;
   color: var(--app-ink);
+}
+
+.instance-card-title.is-running {
+  color: #16804d;
+}
+
+.instance-card-title.is-launching {
+  color: var(--app-accent-dark);
+}
+
+.instance-card-title.is-stopping {
+  color: var(--app-ink-2);
+}
+
+.instance-card-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+  animation: instance-dot-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes instance-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
 }
 
 .instance-card-sub {
@@ -394,59 +430,20 @@
   height: 30px;
 }
 
-/* 实例选择浮层：从实例卡上方展开，实例多时在内部滚动 */
-.instance-picker {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 10px);
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 240px;
-  max-height: 216px;
-  overflow-y: auto;
-  padding: 6px;
-  border: 0;
-  border-radius: 10px;
-  box-shadow: var(--shadow-dialog);
-  background-color: var(--app-glass-strong);
-  background-image: var(--app-glass-grain);
-  background-size: 160px 160px;
-  backdrop-filter: blur(32px) saturate(135%);
+/* 运行中：绿底示运行、悬停转红提示点击关闭，图标为圆角方块 */
+.btn.launch-square.is-running {
+  background: #1f9d63;
+  box-shadow: 0 0 15px rgb(31 157 99 / 32%);
 }
 
-.instance-picker-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: flex-start;
-  width: 100%;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--app-ink);
-  text-align: left;
-  cursor: pointer;
+.btn.launch-square.is-running:not(:disabled):hover {
+  background: #d94b43;
+  box-shadow: 0 0 28px rgb(217 75 67 / 48%), 0 0 52px rgb(217 75 67 / 24%);
 }
 
-.instance-picker-item:hover {
-  background: var(--app-accent-wash);
-}
-
-.instance-picker-item.selected {
-  background: var(--app-accent-tint);
-}
-
-.instance-picker-name {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.instance-picker-empty {
-  margin: 0;
-  padding: 8px;
+.btn.launch-square .launch-stop-icon {
+  width: 24px;
+  height: 24px;
 }
 
 /* ---------- Markdown 公告 ---------- */

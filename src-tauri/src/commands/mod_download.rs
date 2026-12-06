@@ -11,7 +11,7 @@ use std::{
 
 use tauri::{AppHandle, Manager, State};
 
-use super::{implementation::generated_id, instance_mods};
+use super::{generated_id, instance_mods};
 use crate::{
     core::{
         file_download::{FileIntegrity, stage_file, verify_file},

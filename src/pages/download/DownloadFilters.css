@@ -1,0 +1,764 @@
+/* ---------- 工具条：排序 / 拉伸 / 显示样式 / 筛选 ---------- */
+
+.dl-topbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 整合包右上角：版本 / 加载器两个横排按钮 */
+.dl-pickers {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.dl-picker-wrap {
+  position: relative;
+}
+
+.dl-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgb(20 30 42 / 10%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 70%);
+  color: var(--app-ink-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    border-color 120ms linear,
+    background-color 120ms linear;
+}
+
+.dl-picker:hover {
+  border-color: rgb(20 30 42 / 22%);
+  background: rgb(255 255 255 / 92%);
+}
+
+.dl-picker.on {
+  border-color: var(--app-accent);
+  background: var(--app-accent-wash);
+}
+
+.dl-picker-label {
+  color: var(--app-ink-3);
+  font-size: 10.5px;
+}
+
+.dl-picker-value {
+  color: var(--app-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dl-picker.has-value .dl-picker-value {
+  color: var(--app-accent-deep);
+}
+
+.dl-picker-caret {
+  width: 12px;
+  height: 12px;
+  color: var(--app-ink-3);
+  transition: transform 180ms ease;
+}
+
+.dl-picker.on .dl-picker-caret {
+  transform: rotate(180deg);
+}
+
+/* 下拉面板：版本列表较长，限高滚动 */
+.dl-picker-pop {
+  position: absolute;
+  top: 41px;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 168px;
+  max-height: 280px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-dialog);
+  overflow-y: auto;
+  transform-origin: top right;
+  animation: dl-pop-in 160ms cubic-bezier(0.22, 0.88, 0.3, 1) both;
+}
+
+.dl-picker-pop.is-closing {
+  pointer-events: none;
+  animation: dl-pop-out 135ms ease-in both;
+}
+
+.dl-picker-item {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--app-ink-2);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dl-picker-item:hover {
+  background: rgb(20 30 42 / 6%);
+  color: var(--app-ink);
+}
+
+.dl-picker-item.on {
+  background: var(--app-accent-tint);
+  color: var(--app-accent-deep);
+  font-weight: 600;
+}
+
+/* 右上角的实例选择器：图标 + 实例名 + 版本 / 加载器副标题 */
+.dl-instance {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  max-width: 220px;
+  height: 36px;
+  padding: 0 10px 0 8px;
+  border: 1px solid rgb(20 30 42 / 10%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 70%);
+  color: var(--app-ink);
+  cursor: pointer;
+  transition:
+    border-color 120ms linear,
+    background-color 120ms linear;
+}
+
+.dl-instance:hover {
+  border-color: rgb(20 30 42 / 22%);
+  background: rgb(255 255 255 / 92%);
+}
+
+.dl-instance .dl-instance-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--app-accent);
+}
+
+.dl-instance-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+
+.dl-instance-name {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-instance-sub {
+  overflow: hidden;
+  color: var(--app-ink-3);
+  font-size: 9.5px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 实例选择弹层 */
+.dl-instance-hint {
+  margin: -6px 0 0;
+  font-size: 11.5px;
+}
+
+.dl-instance-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dl-instance-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid rgb(20 30 42 / 8%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 62%);
+  color: var(--app-ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms linear,
+    background-color 120ms linear;
+}
+
+.dl-instance-row:hover {
+  border-color: rgb(20 30 42 / 20%);
+  background: rgb(255 255 255 / 88%);
+}
+
+.dl-instance-row.on {
+  border-color: var(--app-accent);
+  background: var(--app-accent-wash);
+}
+
+.dl-instance-row .dl-instance-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--app-accent);
+}
+
+.dl-instance-row .dl-instance-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.dl-instance-row .dl-instance-sub {
+  margin-top: 2px;
+  font-size: 10.5px;
+}
+
+.dl-instance-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(20 30 42 / 7%);
+  color: var(--app-ink-3);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.dl-instance-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  color: var(--app-accent);
+}
+
+.dl-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--app-ink-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.dl-sort-select {
+  width: auto;
+  height: 30px;
+}
+
+.dl-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(20 30 42 / 10%);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 70%);
+  color: var(--app-ink-2);
+  cursor: pointer;
+}
+
+.dl-icon-btn:hover {
+  border-color: rgb(20 30 42 / 22%);
+  color: var(--app-ink);
+}
+
+.dl-icon-btn.on {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+  background: var(--app-accent-tint);
+}
+
+.dl-icon-btn .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dl-filter-wrap {
+  position: relative;
+}
+
+.dl-filter-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--app-accent);
+}
+
+/* 筛选二级菜单 */
+.dl-filter-pop {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 280px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-dialog);
+  transform-origin: top right;
+  animation: dl-pop-in 160ms cubic-bezier(0.22, 0.88, 0.3, 1) both;
+}
+
+.dl-filter-pop.is-closing {
+  pointer-events: none;
+  animation: dl-pop-out 135ms ease-in both;
+}
+
+@keyframes dl-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.965);
+  }
+}
+
+@keyframes dl-pop-out {
+  to {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.965);
+  }
+}
+
+.dl-filter-pop .input {
+  width: 100%;
+}
+
+.dl-filter-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* Modrinth 风格筛选行：一行一个，左侧主按钮支持选择（绿色勾），右侧圆形按钮支持排除 */
+.dl-filter-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dl-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dl-filter-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.dl-filter-row-main:hover {
+  background: rgb(20 30 42 / 5%);
+  color: var(--app-ink);
+}
+
+.dl-filter-row.is-included .dl-filter-row-main {
+  background: rgb(22 163 74 / 10%);
+  color: var(--app-ink);
+  font-weight: 600;
+}
+
+.dl-filter-row.is-excluded .dl-filter-row-main {
+  background: var(--app-red-bg);
+  color: var(--app-red);
+}
+
+.dl-filter-row.is-excluded .dl-filter-row-label {
+  text-decoration: line-through;
+}
+
+.dl-filter-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.dl-filter-row-icon .svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.dl-filter-row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-filter-row-count {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--app-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-filter-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #16a34a;
+}
+
+.dl-filter-row-check .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dl-filter-row-exclude {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-ink-3);
+  opacity: 0.45;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.dl-filter-row:hover .dl-filter-row-exclude,
+.dl-filter-row:focus-within .dl-filter-row-exclude,
+.dl-filter-row.is-excluded .dl-filter-row-exclude {
+  opacity: 1;
+}
+
+.dl-filter-row-exclude:hover {
+  background: var(--app-red-bg);
+  color: var(--app-red);
+}
+
+.dl-filter-row.is-excluded .dl-filter-row-exclude {
+  background: var(--app-red);
+  color: #ffffff;
+}
+
+.dl-filter-row-exclude .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dl-active-chip.is-excluded {
+  background: var(--app-red-bg);
+  color: var(--app-red);
+}
+
+.dl-active-ban {
+  width: 12px;
+  height: 12px;
+}
+
+.dl-filter-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* ---------- Modrinth 风格游戏版本定高滚动筛选块 ---------- */
+
+.dl-gv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 9px;
+  border: 1px solid var(--app-line);
+  border-radius: 12px;
+  background: rgb(20 30 42 / 2.5%);
+}
+
+.dl-gv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--app-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dl-gv-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-ink-2);
+  transition: transform 160ms ease;
+}
+
+.dl-gv-caret .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dl-gv-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.dl-gv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dl-gv-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.dl-gv-search-icon {
+  position: absolute;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--app-ink-3);
+  pointer-events: none;
+}
+
+.dl-gv-search {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 29px;
+  border: 1px solid var(--app-line);
+  border-radius: 9px;
+  background: var(--app-surface, #ffffff);
+  color: var(--app-ink);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.dl-gv-search:focus {
+  border-color: var(--app-accent);
+}
+
+.dl-gv-search::placeholder {
+  color: var(--app-ink-3);
+}
+
+.dl-gv-list-wrap {
+  position: relative;
+}
+
+.dl-gv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 174px;
+  padding-right: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+}
+
+.dl-gv-empty {
+  padding: 12px 6px;
+  color: var(--app-ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.dl-gv-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--app-ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.dl-gv-item:hover {
+  background: rgb(20 30 42 / 5.5%);
+  color: var(--app-ink);
+}
+
+.dl-gv-item.is-selected {
+  background: rgb(22 163 74 / 10%);
+  color: var(--app-ink);
+  font-weight: 600;
+}
+
+.dl-gv-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-gv-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 2px 0;
+  color: var(--app-ink-2);
+  font-size: 12px;
+  user-select: none;
+  cursor: pointer;
+}
+
+.dl-gv-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--app-accent);
+  cursor: pointer;
+}
+
+/* ---------- 搜索条 ---------- */
+
+/* 搜索输入框与「搜索」按钮并排：按钮在胶囊外面 */
+.dl-searchrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 搜索输入框：撑满剩余宽度，其余视觉走 .input 默认 */
+.dl-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dl-search-input::placeholder {
+  color: var(--app-ink-3);
+}
+
+/* ---------- 筛选 chip ---------- */
+
+.dl-group + .dl-group {
+  margin-top: 2px;
+}
+
+.dl-group-title {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 10.5px;
+  color: var(--app-ink-3);
+}
+
+.dl-active {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dl-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-ink-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dl-clear:hover {
+  color: var(--app-ink);
+}
+
+.dl-clear-x {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgb(20 30 42 / 10%);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.dl-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgb(20 30 42 / 12%);
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent-deep);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dl-active-x {
+  opacity: 0.55;
+}

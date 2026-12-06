@@ -4,6 +4,7 @@ import { verifyKey } from "../../api/commands/settings";
 import Markdown from "../../components/Markdown";
 import { AppInput } from "../../components/AppInput";
 import Modal from "../../components/Modal";
+import { useToast } from "../../shell/toast";
 import { useLauncher } from "../../state/launcher";
 import type { AnnouncementInfo } from "../../types/launcher";
 import SettingHint from "./SettingHint";
@@ -17,9 +18,8 @@ interface CommunityManagementSettingsProps {
 /** 社区管理分区：公告来自后端事件，推荐维护通过命令提交。 */
 export default function CommunityManagementSettings({ active }: CommunityManagementSettingsProps) {
   const { settings, community, refreshCommunity } = useLauncher();
+  const { notify } = useToast();
   const [adminKey, setAdminKey] = useState("");
-  const [adminStatus, setAdminStatus] = useState("");
-  const [manageStatus, setManageStatus] = useState("");
   const [verified, setVerified] = useState(false);
   const [announcement, setAnnouncement] = useState<AnnouncementInfo | null>(null);
 
@@ -32,12 +32,12 @@ export default function CommunityManagementSettings({ active }: CommunityManagem
 
   const verifyAdmin = async () => {
     if (adminKey.trim().length === 0) {
-      setAdminStatus("请输入管理员密钥。");
+      notify("请输入管理员密钥。");
       return;
     }
-    setAdminStatus("正在验证…");
+    notify("正在验证…");
     const result = await verifyKey("admin", adminKey.trim());
-    setAdminStatus(result.message);
+    notify(result.message);
     if (!result.ok) return;
     setAdminKey("");
     setVerified(true);
@@ -45,11 +45,11 @@ export default function CommunityManagementSettings({ active }: CommunityManagem
 
   const removeRecommendation = async (index: number) => {
     if (!canManage || index < 0 || index >= community.recommendations.length) return;
-    setManageStatus("正在保存推荐列表…");
+    notify("正在保存推荐列表…");
     const remaining = community.recommendations.filter((_, position) => position !== index);
     const result = await saveRecommendations(remaining);
     await refreshCommunity();
-    setManageStatus(result.message);
+    notify(result.message);
   };
 
   return (
@@ -85,7 +85,6 @@ export default function CommunityManagementSettings({ active }: CommunityManagem
               : "尚未设置管理员密钥；验证后即可管理推荐内容。"}
           </span>
         </SettingRow>
-        {adminStatus ? <p className="status">{adminStatus}</p> : null}
       </SettingsCard>
 
       <SettingsCard title="当前公告">
@@ -148,7 +147,6 @@ export default function CommunityManagementSettings({ active }: CommunityManagem
             </div>
           ))
         )}
-        <p className="status">{manageStatus}</p>
       </SettingsCard>
 
       {announcement ? (

@@ -82,14 +82,22 @@ impl MetaLoader {
         root: &Path,
         game: &str,
         version: &str,
+        instance_name: Option<&str>,
         mut report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
     ) -> io::Result<()> {
         if !safe_component(game) || !safe_component(version) {
             return Err(invalid("游戏或加载器版本无效。"));
         }
         let versions = root.join("versions");
-        let id = self.profile_id(game, version);
-        let destination = versions.join(&id);
+        let official_id = self.profile_id(game, version);
+        let target_name = instance_name.unwrap_or(&official_id);
+        if !safe_component(target_name) {
+            return Err(invalid("实例名称无效。"));
+        }
+        if target_name.eq_ignore_ascii_case(game) {
+            return Err(invalid("带加载器的实例名称不能与原版版本号相同。"));
+        }
+        let destination = versions.join(target_name);
         ensure_absent(&destination)?;
         report("loaderProfile", None)?;
         let mut profile: Value = client
@@ -98,7 +106,7 @@ impl MetaLoader {
             .and_then(reqwest::blocking::Response::error_for_status)
             .and_then(reqwest::blocking::Response::json)
             .map_err(io::Error::other)?;
-        if profile["id"].as_str() != Some(&id)
+        if profile["id"].as_str() != Some(&official_id)
             || profile["inheritsFrom"].as_str() != Some(game)
             || profile["mainClass"].as_str().is_none_or(str::is_empty)
         {
@@ -144,9 +152,12 @@ impl MetaLoader {
             }});
         }
 
+        if target_name != official_id {
+            profile["id"] = json!(target_name);
+        }
         let staged_profile = staging.path().join("profile");
         fs::create_dir(&staged_profile)?;
-        let file = fs::File::create(staged_profile.join(format!("{id}.json")))?;
+        let file = fs::File::create(staged_profile.join(format!("{target_name}.json")))?;
         serde_json::to_writer(file, &profile).map_err(io::Error::other)?;
         publish_libraries(&staged_libraries, &root.join("libraries"), &mut report)?;
         report("committing", None)?;

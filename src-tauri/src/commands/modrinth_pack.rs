@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    implementation::generated_id,
+    generated_id,
     vanilla::{
         VersionInstall, download_error, download_resource, download_timestamp, finish_install,
         install_error, minecraft_client, report_install,

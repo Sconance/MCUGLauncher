@@ -22,7 +22,7 @@ interface MaintenanceSettingsProps {
 
 /** 维护：存档备份、窗口/目录恢复与系统信息。 */
 export default function MaintenanceSettings({ active }: MaintenanceSettingsProps) {
-  const { say, statusAt } = useSettingsStatus();
+  const { say } = useSettingsStatus();
   const [backups, setBackups] = useState<SaveBackupInfo[]>([]);
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [diagnostics, setDiagnostics] = useState("");
@@ -112,9 +112,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
             </div>
           }
         >
-          <span className="setting-subtitle">
-            {statusAt("maintenance:saves") || "备份保存到数据目录的 backups 文件夹"}
-          </span>
+          <span className="setting-subtitle">备份保存到数据目录的 backups 文件夹</span>
         </SettingRow>
         <div className="stack settings-list">
           {backups.length === 0 ? (
@@ -147,9 +145,14 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
               type="button"
               className="btn ghost"
               onClick={() =>
-                void resetWindowCommand().then((result) =>
-                  say("maintenance:recovery", result.message),
-                )
+                void resetWindowCommand()
+                  .then((result) => say("maintenance:recovery", result.message))
+                  .catch((error) =>
+                    say(
+                      "maintenance:recovery",
+                      error instanceof Error ? error.message : "重置窗口尺寸失败。",
+                    ),
+                  )
               }
             >
               恢复
@@ -196,10 +199,6 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
         >
           <span className="setting-subtitle">{sysInfo?.root || "当前活动的游戏根目录"}</span>
         </SettingRow>
-
-        {statusAt("maintenance:recovery") ? (
-          <p className="status">{statusAt("maintenance:recovery")}</p>
-        ) : null}
       </SettingsCard>
 
       <SettingsCard
@@ -223,9 +222,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
             </div>
           }
         >
-          <span className="setting-subtitle">
-            {statusAt("maintenance:system") || "反馈问题时请附上这些运行环境信息"}
-          </span>
+          <span className="setting-subtitle">反馈问题时请附上这些运行环境信息</span>
         </SettingRow>
         <AppTextarea className="log-box" readOnly value={diagnostics} />
       </SettingsCard>

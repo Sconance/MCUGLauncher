@@ -2,6 +2,7 @@ import { useState } from "react";
 import { listContentVersions, queueContentVersion, toggleBookmark } from "../../api/commands/content";
 import PathPrompt from "../../components/PathPrompt";
 import { AppSelect } from "../../components/AppInput";
+import { useToast } from "../../shell/toast";
 import { useLauncher } from "../../state/launcher";
 import type { FavoriteInfo, ResourceVersionsInfo } from "../../types/launcher";
 import "./BookmarksSection.css";
@@ -26,7 +27,7 @@ function kindLabel(kind: string): string {
 /** 发现页的收藏分区：收藏列表来自后端状态，安装与取消均通过命令提交。 */
 export default function BookmarksSection() {
   const { overview, instances: instanceCatalog, bookmarks, refreshState } = useLauncher();
-  const [status, setStatus] = useState("");
+  const { notify } = useToast();
   const [selected, setSelected] = useState<FavoriteInfo | null>(null);
   const [versions, setVersions] = useState<ResourceVersionsInfo | null>(null);
   const [versionId, setVersionId] = useState("");
@@ -56,7 +57,7 @@ export default function BookmarksSection() {
 
   const startInstall = async () => {
     if (!selected || !versions || versionId.length === 0) {
-      setStatus("请选择要安装的版本。");
+      notify("请选择要安装的版本。");
       return;
     }
     const localOnly = selected.kind === "modpack" || selected.kind === "datapack";
@@ -70,18 +71,18 @@ export default function BookmarksSection() {
       (item) => item.id === overview?.selectedInstanceId && !item.isPlaceholder,
     );
     if (!targetInstance) {
-      setStatus("请先在启动页选择一个实例，再安装到实例。");
+      notify("请先在启动页选择一个实例，再安装到实例。");
       return;
     }
     await queueContentVersion(versions.token, versionId, "instance", "", targetInstance.id);
-    setStatus(`已提交到 ${targetInstance.displayName}，请查看任务列表。`);
+    notify(`已提交到 ${targetInstance.displayName}，请查看任务列表。`);
   };
 
   const removeFavorite = async (favorite: FavoriteInfo) => {
     if (selected?.id === favorite.id) closeInstall();
     const result = await toggleBookmark(favorite.id, favorite.name, favorite.description, favorite.kind);
     await refreshState();
-    setStatus(`${result.message} ${favorite.name}`);
+    notify(`${result.message} ${favorite.name}`);
   };
 
   const closeInstall = () => {
@@ -174,8 +175,6 @@ export default function BookmarksSection() {
               </div>
             </section>
           ) : null}
-
-          <span className="status">{status}</span>
         </div>
       </section>
 
@@ -190,7 +189,7 @@ export default function BookmarksSection() {
             setFolderPrompt(false);
             if (!versions || versionId.length === 0) return;
             void queueContentVersion(versions.token, versionId, "local", path);
-            setStatus("下载请求已提交，请查看任务列表。");
+            notify("下载请求已提交，请查看任务列表。");
           }}
         />
       ) : null}

@@ -2,21 +2,23 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use crate::{
     commands::{mod_download::ModDownloadState, modrinth_pack::PackPlan},
-    core::mod_sources::mcmod::CatalogCache,
+    core::{avatar::AvatarCache, java_runtime::JavaCache, mod_sources::mcmod::CatalogCache},
     demo::{Data, StateResource},
     launcher_config::LauncherConfig,
     local_instances,
-    model::ApiError,
+    model::{ApiError, AvatarInfo},
 };
 
 /// 后端运行时状态和启动器设置的保存位置。
 pub struct Backend {
     pub data: Mutex<Data>,
+    pub(crate) avatar_cache: AvatarCache,
+    pub(crate) java_cache: Arc<JavaCache>,
     pub(crate) mod_downloads: Mutex<ModDownloadState>,
     pub(crate) mod_catalog: tauri::async_runtime::Mutex<CatalogCache>,
     pub(crate) pack_plans: Mutex<HashMap<String, PackPlan>>,
@@ -54,6 +56,8 @@ impl Backend {
         data.replace_instance_catalog(catalog);
         Ok(Self {
             data: Mutex::new(data),
+            avatar_cache: AvatarCache::default(),
+            java_cache: Arc::new(JavaCache::default()),
             mod_downloads: Mutex::default(),
             mod_catalog: tauri::async_runtime::Mutex::default(),
             pack_plans: Mutex::default(),
@@ -63,6 +67,28 @@ impl Backend {
 
     pub(crate) fn config_dir(&self) -> &Path {
         &self.config_dir
+    }
+
+    /// 解析当前激活账号的头像。
+    ///
+    /// 只在 `data` 锁内提取账号与皮肤路径快照，随后的磁盘 IO 与 base64 编码
+    /// 全部在 `data` 锁外完成，并复用 `AvatarCache` 避免重复读盘。
+    pub(crate) fn resolve_current_avatar(&self) -> AvatarInfo {
+        let (player, kind, offline_skin) = {
+            let data = self.data.lock().unwrap();
+            let account = data
+                .state
+                .active_account_id
+                .as_deref()
+                .and_then(|id| data.state.accounts.iter().find(|account| account.id == id));
+            let (player, kind) = match account {
+                Some(account) => (account.player.clone(), account.kind.clone()),
+                None => (String::new(), "offline".into()),
+            };
+            (player, kind, data.state.config.offline_skin.clone())
+        };
+        self.avatar_cache
+            .resolve(&player, &kind, offline_skin.as_deref())
     }
 
     pub(crate) fn save_config(

@@ -32,10 +32,18 @@ struct ClientDownloads {
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Artifact {
+    #[serde(default)]
     url: String,
+    #[serde(default)]
     sha1: String,
     size: Option<u64>,
     path: Option<String>,
+}
+
+impl Artifact {
+    pub(super) fn has_path(&self) -> bool {
+        self.path.as_deref().is_some_and(|p| !p.trim().is_empty())
+    }
 }
 
 #[derive(Deserialize)]
@@ -60,13 +68,14 @@ struct Asset {
 pub(super) struct Library {
     #[serde(default)]
     pub(super) name: String,
+    #[serde(default)]
     pub(super) downloads: LibraryDownloads,
     pub(super) rules: Option<Vec<Rule>>,
     #[serde(default)]
     pub(super) natives: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct LibraryDownloads {
     pub(super) artifact: Option<Artifact>,
     #[serde(default)]
@@ -163,6 +172,17 @@ pub fn download_vanilla(
     client: &Client,
     root: &Path,
     version_id: &str,
+    report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
+) -> io::Result<()> {
+    download_vanilla_as(client, root, version_id, version_id, report)
+}
+
+/// 将指定原版游戏安装到自定义实例目录名下，并在版本 JSON 中保留真实 `clientVersion`。
+pub fn download_vanilla_as(
+    client: &Client,
+    root: &Path,
+    version_id: &str,
+    instance_name: &str,
     mut report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
 ) -> io::Result<()> {
     if !safe_component(version_id) {
@@ -171,33 +191,54 @@ pub fn download_vanilla(
             "无效的版本 ID。",
         ));
     }
+    if !safe_component(instance_name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "无效的实例名称。",
+        ));
+    }
     report("manifest", None)?;
     let version = available_versions(client)
         .map_err(io::Error::other)?
         .into_iter()
         .find(|version| version.id == version_id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "版本清单中没有该版本。"))?;
-    install_version(client, root, &version, report)
+    install_version(client, root, &version, instance_name, report)
 }
 
 fn install_version(
     client: &Client,
     root: &Path,
     version: &GameVersion,
+    instance_name: &str,
     mut report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
 ) -> io::Result<()> {
     let version_id = &version.id;
     let versions_dir = root.join("versions");
     fs::create_dir_all(&versions_dir)?;
-    let destination = versions_dir.join(version_id);
+    let destination = versions_dir.join(instance_name);
     let staging = tempfile::Builder::new()
         .prefix(".mcug-install-")
         .tempdir_in(&versions_dir)?;
-    let metadata_path = staging.path().join(format!("{version_id}.json"));
+    let metadata_path = staging.path().join(format!("{instance_name}.json"));
     report("metadata", None)?;
-    let metadata: Metadata =
-        serde_json::from_value(download_version_metadata(client, version, &metadata_path)?)
-            .map_err(|error| invalid(format!("版本 JSON 缺少原版安装所需信息：{error}")))?;
+    let mut raw_metadata = download_version_metadata(client, version, &metadata_path)?;
+    if instance_name != version_id {
+        if let Some(object) = raw_metadata.as_object_mut() {
+            object.insert(
+                "id".into(),
+                serde_json::Value::String(instance_name.to_owned()),
+            );
+            object.insert(
+                "clientVersion".into(),
+                serde_json::Value::String(version_id.clone()),
+            );
+        }
+        let file = fs::File::create(&metadata_path)?;
+        serde_json::to_writer(file, &raw_metadata).map_err(io::Error::other)?;
+    }
+    let metadata: Metadata = serde_json::from_value(raw_metadata)
+        .map_err(|error| invalid(format!("版本 JSON 缺少原版安装所需信息：{error}")))?;
 
     let asset_id = &metadata.asset_index.id;
     if !safe_component(asset_id) {
@@ -209,7 +250,7 @@ fn install_version(
     let assets: Assets = read_json(&index_path)?;
 
     let mut artifacts = BTreeMap::from([(
-        staging.path().join(format!("{version_id}.jar")),
+        staging.path().join(format!("{instance_name}.jar")),
         metadata.downloads.client,
     )]);
     let os = if OS == "macos" { "osx" } else { OS };
@@ -300,4 +341,49 @@ pub(super) fn library_path(artifact: &Artifact, root: &Path) -> io::Result<PathB
         .filter(|path| path.split('/').all(safe_component))
         .ok_or_else(|| invalid("版本 JSON 中的库文件路径无效。"))?;
     Ok(root.join("libraries").join(relative))
+}
+
+/// 将 Maven 坐标（`group:artifact:version[:classifier][@ext]`）映射为 `libraries/...` 本地路径，
+/// 兼容 Fabric / Quilt / PCL2 / HMCL 等省略 `downloads` 字段的版本清单。
+pub(super) fn maven_library_path(
+    name: &str,
+    classifier_override: Option<&str>,
+    root: &Path,
+) -> io::Result<PathBuf> {
+    let (coordinate, extension) = name.split_once('@').unwrap_or((name, "jar"));
+    if !safe_component(extension) {
+        return Err(invalid(format!("无效的库文件扩展名：{name}")));
+    }
+    let mut parts = coordinate.split(':');
+    let (Some(group), Some(artifact), Some(version)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return Err(invalid(format!("无效的库坐标：{name}")));
+    };
+    let coord_classifier = parts.next().filter(|value| !value.is_empty());
+    if parts.next().is_some() {
+        return Err(invalid(format!("无效的库坐标：{name}")));
+    }
+    let classifier = classifier_override.or(coord_classifier);
+    if !group.split('.').all(safe_component)
+        || !safe_component(artifact)
+        || !safe_component(version)
+        || classifier.is_some_and(|value| !safe_component(value))
+    {
+        return Err(invalid(format!("库坐标包含非法路径片段：{name}")));
+    }
+    let filename = match classifier {
+        Some(classifier) => format!("{artifact}-{version}-{classifier}.{extension}"),
+        None => format!("{artifact}-{version}.{extension}"),
+    };
+    if !safe_component(&filename) {
+        return Err(invalid(format!("库文件名无效：{filename}")));
+    }
+    let mut path = root.join("libraries");
+    for segment in group.split('.') {
+        path.push(segment);
+    }
+    path.push(artifact);
+    path.push(version);
+    path.push(filename);
+    Ok(path)
 }

@@ -53,7 +53,7 @@ function fileName(path: string): string {
 
 /** 扩展：第三方前端包（UI）管理与切换。 */
 export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) {
-  const { say, statusAt } = useSettingsStatus();
+  const { say } = useSettingsStatus();
   const { resourceVersions, refreshSettingsResources } = useSettingsData();
   const [official, setOfficial] = useState<OfficialFrontendManifest>(DEFAULT_OFFICIAL_MANIFEST);
   const [frontends, setFrontends] = useState<FrontendSummary[] | null>(null);
@@ -202,8 +202,6 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
     await removeFrontendVersion(action.item);
   };
 
-  const frontendStatus = statusAt("extensions:frontends");
-
   return (
     <div className="settings-cards">
       <SettingsCard
@@ -241,10 +239,9 @@ export default function ExtensionsSettings({ active }: ExtensionsSettingsProps) 
           }
         >
           <span className="setting-subtitle">
-            {frontendStatus ||
-              (activeFrontend
-                ? `当前使用：${activeFrontend}（Ctrl+Alt+C 强制切回官方前端包）`
-                : "当前使用：官方前端包；导入 .mcuglf 包可替换界面（Ctrl+Alt+C 强制切回）")}
+            {activeFrontend
+              ? `当前使用：${activeFrontend}（Ctrl+Alt+C 强制切回官方前端包）`
+              : "当前使用：官方前端包；导入 .mcuglf 包可替换界面（Ctrl+Alt+C 强制切回）"}
           </span>
         </SettingRow>
 

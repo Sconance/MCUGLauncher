@@ -4,7 +4,10 @@ use std::{collections::HashSet, fs::File, io, path::Path};
 
 use serde::Deserialize;
 
-use super::vanilla_download::{Library, Rule, safe_component};
+use super::{
+    paths::display_path,
+    vanilla_download::{Library, Rule, safe_component},
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,14 +90,12 @@ impl VersionProfile {
                 return Err(invalid("版本继承链包含循环或超过长度上限。"));
             }
             let path = versions_dir.join(&current).join(format!("{current}.json"));
+            let shown_path = display_path(&path);
             let file = File::open(&path).map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("无法读取版本 {}：{error}", path.display()),
-                )
+                io::Error::new(error.kind(), format!("无法读取版本 {shown_path}：{error}"))
             })?;
             let metadata: ProfileMetadata = serde_json::from_reader(file)
-                .map_err(|error| invalid(format!("无法解析版本 {}：{error}", path.display())))?;
+                .map_err(|error| invalid(format!("无法解析版本 {shown_path}：{error}")))?;
             if !safe_component(&metadata.id)
                 || metadata
                     .jar

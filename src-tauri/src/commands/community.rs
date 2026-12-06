@@ -2,5 +2,48 @@
 //!
 //! 社区资源独立维护 revision；社区刷新失败不应影响实例和设置资源。
 
-#[allow(unused_imports)]
-pub use super::implementation::{get_community, refresh_community, save_recommendations};
+use tauri::{AppHandle, State};
+
+use super::{EVENT_COMMUNITY, emit};
+use crate::{
+    demo::StateResource,
+    model::{RecommendationInfo, ResourceKeyInfo, ResourceSnapshot, SavedInfo},
+    state::Backend,
+};
+
+/// 读取社区公告、推荐与语录。
+#[tauri::command]
+pub fn get_community(backend: State<'_, Backend>) -> ResourceSnapshot {
+    let data = backend.data.lock().unwrap();
+    data.resource_snapshot(data.revisions.community, data.community.clone())
+}
+
+/// 重新拉取社区内容。
+#[tauri::command]
+pub fn refresh_community(backend: State<'_, Backend>) -> ResourceSnapshot {
+    get_community(backend)
+}
+
+/// 覆写本机推荐列表。
+#[tauri::command]
+pub fn save_recommendations(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    items: Vec<RecommendationInfo>,
+) -> SavedInfo {
+    let community = {
+        let mut data = backend.data.lock().unwrap();
+        data.community.recommendations = items;
+        data.touch(StateResource::Community);
+        data.community.clone()
+    };
+    emit(&app, EVENT_COMMUNITY, community);
+    SavedInfo::changed(
+        "本地内容已更新。",
+        vec![ResourceKeyInfo {
+            kind: "community".into(),
+            instance_id: None,
+        }],
+        Vec::new(),
+    )
+}

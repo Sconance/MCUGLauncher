@@ -78,9 +78,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+.launch-toast-detail {
+  margin: 4px 0 0;
+  color: var(--app-ink-3);
+  font-size: 11px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
 .launch-toast-track {
   height: 6px;
-  margin-top: 9px;
+  margin-top: 8px;
   border-radius: 999px;
   background: rgb(18 31 43 / 8%);
   overflow: hidden;
@@ -91,4 +103,33 @@
   height: 100%;
   border-radius: 999px;
   background: var(--app-accent);
+  transition: background-color 180ms ease;
+}
+
+.launch-toast.is-succeeded .launch-toast-pct {
+  color: #16804d;
+  font-weight: 600;
+}
+
+.launch-toast.is-succeeded .launch-toast-fill {
+  background: #1f9d63;
+}
+
+.launch-toast.is-failed .launch-toast-title,
+.launch-toast.is-failed .launch-toast-pct {
+  color: var(--app-red);
+}
+
+.launch-toast.is-failed .launch-toast-detail {
+  color: var(--app-ink-2);
+}
+
+.launch-toast.is-failed .launch-toast-fill {
+  background: var(--app-red);
+}
+
+.launch-toast.is-cancelling .launch-toast-fill,
+.launch-toast.is-cancelled .launch-toast-fill {
+  background: var(--app-ink-3);
+  opacity: 0.55;
 }

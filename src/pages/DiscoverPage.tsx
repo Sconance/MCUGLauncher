@@ -10,12 +10,18 @@ import navAnnouncement from "../assets/icons/nav/nav-announcement.svg";
 import navBookmarks from "../assets/icons/nav/nav-bookmarks.svg";
 import navRecommend from "../assets/icons/nav/nav-recommend.svg";
 import navServers from "../assets/icons/nav/nav-servers.svg";
+import editIcon from "../assets/icons/ui/edit.svg";
+import playIcon from "../assets/icons/ui/play.svg";
+import refreshIcon from "../assets/icons/ui/refresh.svg";
+import trashIcon from "../assets/icons/ui/trash.svg";
 import Field from "../components/Field";
 import { AppInput, AppSelect } from "../components/AppInput";
 import type { NavItem } from "../components/SectionNav";
 import SplitPage from "../components/SplitPage";
+import SvgIcon from "../components/SvgIcon";
 import Markdown from "../components/Markdown";
 import Modal from "../components/Modal";
+import { useToast } from "../shell/toast";
 import { useLauncher } from "../state/launcher";
 import BookmarksSection from "./discover/BookmarksSection";
 import "./DiscoverPage.css";
@@ -68,9 +74,10 @@ export default function DiscoverPage({
   onSectionChange: (section: DiscoverSectionKey) => void;
 }) {
   const { overview, instances: instanceCatalog, servers, community, refreshState, refreshCommunity } = useLauncher();
+  const { notify } = useToast();
   const [pings, setPings] = useState<Record<string, ServerPingInfo>>({});
+  const [pinging, setPinging] = useState<Record<string, boolean>>({});
   const [quoteIndex, setQuoteIndex] = useState(0);
-  const [status, setStatus] = useState("");
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [announcement, setAnnouncement] = useState<AnnouncementInfo | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -134,7 +141,7 @@ export default function DiscoverPage({
     if (close) close();
     else setDialog(null);
     await refreshState();
-    setStatus(result.message);
+    notify(result.message);
   };
 
   const deleteServer = async (server: SavedServerInfo) => {
@@ -145,13 +152,18 @@ export default function DiscoverPage({
       return next;
     });
     await refreshState();
-    setStatus(result.message);
+    notify(result.message);
   };
 
   const queryServer = async (server: SavedServerInfo) => {
-    const info = await pingServer(server.address);
-    setPings((previous) => ({ ...previous, [info.id]: info }));
-    setStatus("服务器状态已刷新。");
+    setPinging((previous) => ({ ...previous, [server.address]: true }));
+    try {
+      const info = await pingServer(server.address);
+      setPings((previous) => ({ ...previous, [info.id]: info }));
+      notify("服务器状态已刷新。");
+    } finally {
+      setPinging((previous) => ({ ...previous, [server.address]: false }));
+    }
   };
 
   const openServer = async (server: SavedServerInfo) => {
@@ -161,25 +173,25 @@ export default function DiscoverPage({
     }
     const instanceName =
       instanceCatalog.items.find((item) => item.id === server.instanceId)?.displayName ?? server.instanceId;
-    setStatus(`正在用 ${instanceName} 打开 ${server.address}…`);
+    notify(`正在用 ${instanceName} 打开 ${server.address}…`);
     const result = await launchToServer(server.instanceId, overview.activeAccountId ?? "", server.address);
-    setStatus(`启动请求已接受：${result.sessionId}`);
+    notify(`启动请求已接受：${result.sessionId}`);
   };
 
   const favorite = async (item: RecommendationInfo) => {
     setMenu(null);
     const address = item.url.trim();
     if (address.length === 0) {
-      setStatus("这条推荐没有附带服务器地址，无法收藏。");
+      notify("这条推荐没有附带服务器地址，无法收藏。");
       return;
     }
     if (servers.some((server) => server.address.toLowerCase() === address.toLowerCase())) {
-      setStatus(`「${item.name.length > 0 ? item.name : address}」已经在收藏里了。`);
+      notify(`「${item.name.length > 0 ? item.name : address}」已经在收藏里了。`);
       return;
     }
     const result = await saveServerCommand(item.name.trim(), address, "");
     await refreshState();
-    setStatus(result.message);
+    notify(result.message);
   };
 
   const quoteCard = (
@@ -243,10 +255,13 @@ export default function DiscoverPage({
                   <div className="server-grid">
                     {servers.map((server) => {
                       const ping = pings[server.address];
+                      const querying = Boolean(pinging[server.address]);
                       return (
                         <article className="server-card" key={server.address}>
                           <div className="server-head">
-                            <span className={`server-icon ${ping?.online ? "online" : ""}`}>▣</span>
+                            <span className={`server-icon${ping?.online ? " online" : ""}`} aria-hidden="true">
+                              <SvgIcon src={navServers} className="server-icon-glyph" />
+                            </span>
                             <div className="stack" style={{ gap: 2 }}>
                               <span className="server-name">
                                 {server.name.length > 0 ? server.name : server.address}
@@ -265,17 +280,42 @@ export default function DiscoverPage({
                           </span>
                           <span className="muted">{ping ? (ping.online ? ping.motd : "无法连接") : "等待查询"}</span>
                           <div className="server-actions">
-                            <button type="button" className="btn link" onClick={() => void openServer(server)}>
-                              打开
+                            <button
+                              type="button"
+                              className="server-action-btn is-primary"
+                              aria-label="打开"
+                              data-tip="打开"
+                              onClick={() => void openServer(server)}
+                            >
+                              <SvgIcon src={playIcon} />
                             </button>
-                            <button type="button" className="btn link" onClick={() => void queryServer(server)}>
-                              查询
+                            <button
+                              type="button"
+                              className={`server-action-btn${querying ? " is-spinning" : ""}`}
+                              aria-label="查询"
+                              data-tip="查询"
+                              disabled={querying}
+                              onClick={() => void queryServer(server)}
+                            >
+                              <SvgIcon src={refreshIcon} />
                             </button>
-                            <button type="button" className="btn link" onClick={() => openServerDialog(server)}>
-                              编辑
+                            <button
+                              type="button"
+                              className="server-action-btn"
+                              aria-label="编辑"
+                              data-tip="编辑"
+                              onClick={() => openServerDialog(server)}
+                            >
+                              <SvgIcon src={editIcon} />
                             </button>
-                            <button type="button" className="btn link" onClick={() => void deleteServer(server)}>
-                              删除
+                            <button
+                              type="button"
+                              className="server-action-btn is-danger"
+                              aria-label="删除"
+                              data-tip="删除"
+                              onClick={() => void deleteServer(server)}
+                            >
+                              <SvgIcon src={trashIcon} />
                             </button>
                           </div>
                         </article>
@@ -354,8 +394,6 @@ export default function DiscoverPage({
                 )}
               </section>
             ) : null}
-
-            <p className="status">{status}</p>
           </>
         )}
       </SplitPage>

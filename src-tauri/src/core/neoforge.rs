@@ -95,6 +95,7 @@ pub(crate) fn install(
     root: &Path,
     minecraft: &str,
     loader_version: &str,
+    instance_name: Option<&str>,
     configured_java: &str,
     managed_java: &Path,
     report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
@@ -107,6 +108,7 @@ pub(crate) fn install(
     }
 
     let id = profile_id(loader_version);
+    let target_name = instance_name.unwrap_or(&id);
     let url =
         format!("{ORIGIN}/releases/net/neoforged/neoforge/{loader_version}/{id}-installer.jar");
     loader_install::install(
@@ -117,6 +119,7 @@ pub(crate) fn install(
         managed_java,
         Installer {
             id: &id,
+            target_name,
             url: &url,
             flag: "--install-client",
             identifies: is_loader_library,

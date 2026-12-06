@@ -60,6 +60,7 @@ import shaderIcon from '../assets/icons/download/shader.svg';
 import vanillaIcon from '../assets/icons/download/vanilla.svg';
 import { useLauncher } from '../state/launcher';
 import { useNavigation } from '../shell/navigation';
+import { useToast } from '../shell/toast';
 import { getPreferReleaseDownload, pickPreferredVersion } from '../shell/downloadPrefs';
 import { useI18n } from '../i18n';
 import type {
@@ -158,24 +159,24 @@ function downloadWeight(value: string): number {
 /** 下载页：原版安装与内容搜索。 */
 export default function DownloadPage() {
     const { overview, instances: instanceCatalog, bookmarks, tasks, refreshState, refreshTasks } = useLauncher();
+    const { notify } = useToast();
     const demo = isDemoMode();
     const { openDiscoverBookmarks } = useNavigation();
     const { t } = useI18n();
     // 左栏分区：内容页直接对应 category，安装类页面单独处理
     const [section, setSection] = useState<SectionKey>('mod');
     const isContentSection = CONTENT_SECTIONS.includes(section);
-    const [status, setStatus] = useState('');
     const [vanillaTaskId, setVanillaTaskId] = useState<string | null>(null);
 
     useEffect(() => {
         if (!vanillaTaskId) return;
         const task = tasks.find((item) => item.id === vanillaTaskId);
-        if (task?.status === 'succeeded') setStatus(`${task.name} 已完成。`);
-        else if (task?.status === 'failed') setStatus(task.error?.message ?? `${task.name}失败。`);
-        else if (task?.status === 'cancelled') setStatus(`${task.name}已取消。`);
+        if (task?.status === 'succeeded') notify(`${task.name} 已完成。`);
+        else if (task?.status === 'failed') notify(task.error?.message ?? `${task.name}失败。`);
+        else if (task?.status === 'cancelled') notify(`${task.name}已取消。`);
         else return;
         setVanillaTaskId(null);
-    }, [tasks, vanillaTaskId]);
+    }, [notify, tasks, vanillaTaskId]);
 
     const remembered = useMemo(() => getRememberedDownloadFilters(), []);
     const category = isContentSection ? section : 'mod';
@@ -605,7 +606,6 @@ export default function DownloadPage() {
                 setResults(cached.items);
                 setListWaveBatch((n) => n + 1);
                 setPageIndex(0);
-                setStatus(cached.status);
                 return;
             }
         }
@@ -617,7 +617,6 @@ export default function DownloadPage() {
 
         setSelected(null);
         setVersions(null);
-        setStatus('正在搜索 Modrinth…');
 
         // 发起搜索请求与退场动画并行：不额外拉长等待时间
         const requestPromise = searchContent(
@@ -650,7 +649,6 @@ export default function DownloadPage() {
         setSearching(false);
         setResults(result.items);
         setListWaveBatch((n) => n + 1);
-        setStatus(nextStatus);
     };
 
     // 点击筛选面板以外的地方收起它
@@ -814,7 +812,7 @@ export default function DownloadPage() {
 
     const queueDownload = async () => {
         if (!versions || versionId.length === 0) {
-            setStatus('请选择资源版本。');
+            notify('请选择资源版本。');
             return;
         }
         const localOnly = !contentInstance || category === 'modpack' || category === 'datapack';
@@ -831,9 +829,9 @@ export default function DownloadPage() {
                 '',
                 contentInstance.id,
             );
-            setStatus(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
+            notify(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
         } catch (error) {
-            setStatus(error instanceof Error ? error.message : '提交安装任务失败。');
+            notify(error instanceof Error ? error.message : '提交安装任务失败。');
         }
     };
 
@@ -845,7 +843,7 @@ export default function DownloadPage() {
         if (!token || !nextVersionId) return;
         if (mode === 'instance') {
             if (!contentInstance) {
-                setStatus('请先选择目标实例。');
+                notify('请先选择目标实例。');
                 return;
             }
             try {
@@ -856,9 +854,9 @@ export default function DownloadPage() {
                     '',
                     contentInstance.id,
                 );
-                setStatus(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
+                notify(result.message || `已提交安装到实例「${contentInstance.displayName}」。`);
             } catch (error) {
-                setStatus(error instanceof Error ? error.message : '提交安装任务失败。');
+                notify(error instanceof Error ? error.message : '提交安装任务失败。');
             }
             return;
         }
@@ -874,7 +872,7 @@ export default function DownloadPage() {
         }
         const loader = instanceLoaderKey(contentInstance);
         if (loader === 'vanilla') {
-            setStatus(`实例「${contentInstance.displayName}」未安装模组加载器，无法添加模组。`);
+            notify(`实例「${contentInstance.displayName}」未安装模组加载器，无法添加模组。`);
             return;
         }
         if (cardAddStates[item.id] === 'loading') return;
@@ -894,7 +892,7 @@ export default function DownloadPage() {
             }
             const picked = pickPreferredVersion(versionResult.items, getPreferReleaseDownload());
             if (!picked || !versionResult.token) {
-                setStatus(
+                notify(
                     `未找到兼容 ${contentInstance.displayName}（${game} · ${contentInstance.loader}）的「${item.name}」版本。`,
                 );
                 setCardAddStates((prev) => ({ ...prev, [item.id]: 'idle' }));
@@ -907,7 +905,7 @@ export default function DownloadPage() {
                 '',
                 contentInstance.id,
             );
-            setStatus(
+            notify(
                 `已提交安装 ${item.name}（${picked.name}）到实例「${contentInstance.displayName}」。`,
             );
             setCardAddStates((prev) => ({ ...prev, [item.id]: 'done' }));
@@ -918,7 +916,7 @@ export default function DownloadPage() {
             }, 2500);
             slideTimers.current.push(timer);
         } catch (error) {
-            setStatus(error instanceof Error ? error.message : `安装 ${item.name} 失败。`);
+            notify(error instanceof Error ? error.message : `安装 ${item.name} 失败。`);
             setCardAddStates((prev) => ({ ...prev, [item.id]: 'idle' }));
         }
     };
@@ -930,13 +928,13 @@ export default function DownloadPage() {
         version: ResourceVersionInfo,
     ) => {
         await queueContentVersion(token, version.id, 'instance', '', instance.id);
-        setStatus(`已提交安装 ${version.name} 到实例「${instance.displayName}」。`);
+        notify(`已提交安装 ${version.name} 到实例「${instance.displayName}」。`);
     };
 
     const bookmark = async (item: ContentItem) => {
         const result = await toggleBookmark(item.id, item.name, item.description, category);
         await refreshState();
-        setStatus(result.message);
+        notify(result.message);
     };
 
     /** 滑出旧页 → 换内容 → 从另一侧滑入；计时器统一登记，卸载时清理 */
@@ -966,7 +964,6 @@ export default function DownloadPage() {
     /** 进入某个版本的安装页：拉取各加载器版本；默认不选加载器，直接装原版 */
     const prepareVanillaDetail = async (item: VanillaVersionInfo) => {
         setInstanceName('');
-        setStatus('');
         setPickLoader({});
         setPickVersions({});
         setOpenPick(null);
@@ -1034,24 +1031,31 @@ export default function DownloadPage() {
     const submitVanillaInstance = async () => {
         if (!vanillaPick) return;
         setVanillaTaskId(null);
-        const effectiveInstanceName = (demo ? instanceName.trim() : '') || defaultInstanceName;
+        const trimmedName = instanceName.trim();
+        const effectiveInstanceName = trimmedName || defaultInstanceName;
         const base = LOADER_DEFS.find(
             (def) => def.key !== 'optifine' && def.key !== 'liteloader' && pickLoader[def.key],
         );
         if (!demo && !base && (pickLoader.optifine || pickLoader.liteloader)) {
-            setStatus('暂不支持安装所选加载器，请先取消加载器选择。');
+            notify('暂不支持安装所选加载器，请先取消加载器选择。');
             return;
         }
         try {
-            if (base) await installLoader(vanillaPick.id, base.key, pickLoader[base.key]);
-            else {
-                const accepted = await installVanilla(vanillaPick.id);
+            if (base) {
+                await installLoader(
+                    vanillaPick.id,
+                    base.key,
+                    pickLoader[base.key],
+                    effectiveInstanceName,
+                );
+            } else {
+                const accepted = await installVanilla(vanillaPick.id, effectiveInstanceName);
                 if (!demo) setVanillaTaskId(accepted.entityIds[0] ?? null);
             }
-            setStatus(`下载请求已提交：${effectiveInstanceName}`);
+            notify(`下载请求已提交：${effectiveInstanceName}`);
             if (!demo) await refreshTasks();
         } catch (error) {
-            setStatus(demo
+            notify(demo
                 ? `安装接口尚未接入，已记录：${effectiveInstanceName}`
                 : `提交安装失败：${error instanceof Error ? error.message : String(error)}`);
         }
@@ -1075,7 +1079,6 @@ export default function DownloadPage() {
                     section === 'vanilla' && vanillaPick ? (
                         /* 下载按钮固定在右栏底部中央，不随内容滚动 */
                         <div className="vd-bar">
-                            {status.length > 0 ? <p className="status vd-status">{status}</p> : null}
                             <button
                                 type="button"
                                 className="btn primary vd-download"
@@ -1084,11 +1087,7 @@ export default function DownloadPage() {
                                 下载
                             </button>
                         </div>
-                    ) : (
-                        <p className="status" style={{ marginTop: 8 }}>
-                            {status}
-                        </p>
-                    )
+                    ) : null
                 }
             >
                 {(shown) => {
@@ -1359,9 +1358,9 @@ export default function DownloadPage() {
                                         /* ---------- 版本详情：实例名 + 加载器抽屉 ---------- */
                                         <VanillaInstallPage
                                             minecraft={vanillaPick.id}
-                                            instanceName={demo ? instanceName : ''}
+                                            instanceName={instanceName}
                                             defaultInstanceName={defaultInstanceName}
-                                            onInstanceNameChange={demo ? setInstanceName : undefined}
+                                            onInstanceNameChange={setInstanceName}
                                             loading={pickLoading}
                                             rows={loaderRows}
                                             pickLoader={pickLoader}
@@ -1419,7 +1418,7 @@ export default function DownloadPage() {
                     setPrompt(null);
                     if (!target) return;
                     void queueContentVersion(target.token, target.versionId, 'local', path);
-                    setStatus('下载请求已提交，请查看任务列表。');
+                    notify('下载请求已提交，请查看任务列表。');
                 }}
             />
 

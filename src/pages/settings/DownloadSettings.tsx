@@ -18,17 +18,19 @@ export default function DownloadSettings({ active }: DownloadSettingsProps) {
         <SettingRow
           title="默认优先下载正式版"
           control={
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={preferRelease}
-                onChange={(event) => setPreferReleaseDownload(event.target.checked)}
-              />
-              <span />
-            </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={preferRelease}
+              aria-label="默认优先下载正式版"
+              className={`switch${preferRelease ? " on" : ""}`}
+              onClick={() => setPreferReleaseDownload(!preferRelease)}
+            >
+              <span className="switch-thumb" />
+            </button>
           }
         >
-          <span className="setting-sub">
+          <span className="setting-subtitle">
             开启时，「添加到实例」与快速安装优先下载最新正式版（若无正式版则自动回退至最新测试版）；关闭时直接下载最新版本（包含 Beta / Alpha 测试版）。
           </span>
         </SettingRow>

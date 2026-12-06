@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { openPathInExplorer, pickFile, pickFolder } from "../../api/commands/pathPicker";
 import {
+  getCachedJava,
   saveSettings as saveSettingsCommand,
   scanJava as scanJavaCommand,
 } from "../../api/commands/settings";
@@ -21,7 +22,7 @@ interface LaunchSettingsProps {
 /** 启动：游戏目录、内存、窗口与玩家名，以及独立的 Java 路径与本机扫描卡片。 */
 export default function LaunchSettings({ active }: LaunchSettingsProps) {
   const { overview, settings, accounts, resourceVersions, refreshSettingsResources } = useSettingsData();
-  const { say, statusAt } = useSettingsStatus();
+  const { say } = useSettingsStatus();
   const showJavaArch = useJavaArchShown();
   const [root, setRoot] = useState("");
   const [java, setJava] = useState("");
@@ -34,9 +35,15 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
   const [prompt, setPrompt] = useState<null | "root">(null);
   const [hydrated, setHydrated] = useState(false);
 
-  const [javaItems, setJavaItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>([]);
+  const [javaItems, setJavaItems] = useState<Awaited<ReturnType<typeof scanJavaCommand>>>(
+    () => getCachedJava() ?? [],
+  );
   const [javaScanning, setJavaScanning] = useState(false);
-  const [javaScanMessage, setJavaScanMessage] = useState("");
+  const [javaScanMessage, setJavaScanMessage] = useState(() => {
+    const cached = getCachedJava();
+    if (!cached) return "";
+    return cached.length === 0 ? "没有找到可用的 Java。" : `找到 ${cached.length} 个 Java。`;
+  });
   const [javaScannedOnce, setJavaScannedOnce] = useState(false);
 
   useEffect(() => {
@@ -52,11 +59,11 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
     setHydrated(true);
   }, [hydrated, settings, accounts, overview]);
 
-  const scanJava = async () => {
+  const scanJava = async (refresh = false) => {
     setJavaScanning(true);
-    setJavaScanMessage("正在扫描本机 Java…");
+    setJavaScanMessage(refresh ? "正在重新扫描本机 Java…" : "正在读取本机 Java…");
     try {
-      const found = await scanJavaCommand();
+      const found = await scanJavaCommand(refresh);
       setJavaItems(found);
       setJavaScanMessage(found.length === 0 ? "没有找到可用的 Java。" : `找到 ${found.length} 个 Java。`);
     } catch (error) {
@@ -69,7 +76,7 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
   useEffect(() => {
     if (!active || javaScannedOnce) return;
     setJavaScannedOnce(true);
-    void scanJava();
+    void scanJava(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, javaScannedOnce]);
 
@@ -326,7 +333,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
             <button type="button" className="btn primary" onClick={() => void saveLaunch()}>
               保存设置
             </button>
-            <span className="status">{statusAt("launch:settings")}</span>
           </div>
         </SettingsCard>
 
@@ -372,9 +378,9 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
                 type="button"
                 className="btn ghost"
                 disabled={javaScanning}
-                onClick={() => void scanJava()}
+                onClick={() => void scanJava(true)}
               >
-                {javaScanning ? "正在扫描…" : "扫描本机 Java"}
+                {javaScanning ? "正在扫描…" : "重新扫描 Java"}
               </button>
               <span className="muted">{javaScanMessage}</span>
             </div>
@@ -417,7 +423,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
             <button type="button" className="btn primary" onClick={() => void saveJava()}>
               保存 Java 路径
             </button>
-            <span className="status">{statusAt("launch:java")}</span>
           </div>
         </SettingsCard>
       </div>

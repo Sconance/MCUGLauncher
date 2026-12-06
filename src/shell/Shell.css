@@ -294,7 +294,7 @@
   position: fixed;
   bottom: 24px;
   left: 24px;
-  z-index: 40;
+  z-index: 9600;
   max-width: 420px;
   padding: 10px 14px;
   border-radius: 8px;
@@ -304,6 +304,7 @@
   line-height: 1.55;
   box-shadow: var(--shadow-card);
   word-break: break-all;
+  pointer-events: none;
   animation: toast-in 200ms cubic-bezier(0.22, 0.88, 0.3, 1) both;
 }
 

@@ -9,6 +9,7 @@ import Modal from "../components/Modal";
 import PathPrompt from "../components/PathPrompt";
 import SplitPage from "../components/SplitPage";
 import type { NavItem } from "../components/SectionNav";
+import { useToast } from "../shell/toast";
 import { useLauncher } from "../state/launcher";
 import type { AccountInfo } from "../types/launcher";
 import "./AccountPage.css";
@@ -48,9 +49,10 @@ function errorText(error: unknown): string {
 /** 账户页：左侧按来源筛选，右侧以网格/列表管理本机保存的账号。 */
 export default function AccountPage() {
   const { overview, accounts: accountList, avatar, refreshState, refreshAvatar } = useLauncher();
+  const { notify } = useToast();
   const [source, setSource] = useState<AccountSource>("all");
   const [view, setView] = useState<AccountView>("grid");
-  const [status, setStatus] = useState("");
+  const [modalStatus, setModalStatus] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [muaAccount, setMuaAccount] = useState("");
   const [muaPassword, setMuaPassword] = useState("");
@@ -73,66 +75,66 @@ export default function AccountPage() {
       : "本地皮肤仅对离线账号生效";
 
   const openAdd = () => {
-    setStatus("");
+    setModalStatus("");
     setAddOpen(true);
   };
 
   const selectAccount = async (account: AccountInfo): Promise<boolean> => {
-    setStatus(`正在切换到 ${account.player || "该账号"}…`);
+    notify(`正在切换到 ${account.player || "该账号"}…`);
     try {
       const result = await accounts.selectAccount(account.id);
       await Promise.all([refreshState(), refreshAvatar()]);
-      setStatus(result.message);
+      notify(result.message);
       return true;
     } catch (error) {
-      setStatus(errorText(error));
+      notify(errorText(error));
       return false;
     }
   };
 
   const forget = async (account: AccountInfo) => {
-    setStatus(`正在移除 ${account.player || "该账号"}…`);
+    notify(`正在移除 ${account.player || "该账号"}…`);
     try {
       const result = await accounts.forgetAccount(account.id);
       await Promise.all([refreshState(), refreshAvatar()]);
-      setStatus(result.message);
+      notify(result.message);
     } catch (error) {
-      setStatus(errorText(error));
+      notify(errorText(error));
     }
   };
 
   const loginMicrosoft = async (close: () => void) => {
-    setStatus("正在打开微软登录页…");
+    setModalStatus("正在打开微软登录页…");
     try {
       await accounts.startLogin("microsoft");
-      setStatus("登录会话已创建。");
+      notify("登录会话已创建。");
       setSource("microsoft");
       close();
     } catch (error) {
-      setStatus(errorText(error));
+      setModalStatus(errorText(error));
     }
   };
 
   const loginMua = async (close: () => void) => {
     if (muaAccount.trim().length === 0 || muaPassword.length === 0) {
-      setStatus("请填写 MUA 账号和密码。");
+      setModalStatus("请填写 MUA 账号和密码。");
       return;
     }
-    setStatus("正在登录 MUA…");
+    setModalStatus("正在登录 MUA…");
     try {
       await accounts.startLogin("mua", muaAccount.trim(), muaPassword);
-      setStatus("登录会话已创建。");
+      notify("登录会话已创建。");
       setSource("mua");
       close();
     } catch (error) {
-      setStatus(errorText(error));
+      setModalStatus(errorText(error));
     }
   };
 
   const switchOffline = async (close: () => void) => {
     const offlineAccount = accountList.find((account) => account.kind === "offline");
     if (!offlineAccount) {
-      setStatus("离线账号不可用。");
+      setModalStatus("离线账号不可用。");
       return;
     }
     if (await selectAccount(offlineAccount)) {
@@ -142,13 +144,13 @@ export default function AccountPage() {
   };
 
   const applySkin = async (path: string) => {
-    setStatus("正在应用本地皮肤…");
+    notify("正在应用本地皮肤…");
     try {
       await accounts.setOfflineSkin(path);
       await refreshAvatar();
-      setStatus(path.length === 0 ? "已清除本地皮肤。" : "已应用本地皮肤。");
+      notify(path.length === 0 ? "已清除本地皮肤。" : "已应用本地皮肤。");
     } catch (error) {
-      setStatus(errorText(error));
+      notify(errorText(error));
     }
   };
 
@@ -201,8 +203,6 @@ export default function AccountPage() {
                   </button>
                 </div>
               </header>
-
-              {status ? <p className="status account-status">{status}</p> : null}
 
               {list.length === 0 ? (
                 <div className="empty account-empty">
@@ -312,7 +312,7 @@ export default function AccountPage() {
                   </button>
                 </div>
               </section>
-              {status ? <p className="status">{status}</p> : null}
+              {modalStatus ? <p className="status">{modalStatus}</p> : null}
             </div>
           )}
         </Modal>

@@ -6,6 +6,7 @@
 use std::{
     fs, io,
     path::PathBuf,
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -13,11 +14,13 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::implementation::generated_id;
+use super::generated_id;
 use crate::{
     core::{
-        game_launch::{LaunchLog, LaunchOptions, PlayerProfile, offline_profile, prepare_launch},
-        java_runtime::{scan_java_runtimes, select_java},
+        game_launch::{
+            LaunchLog, LaunchOptions, PlayerProfile, diagnose_crash_log, offline_profile,
+            prepare_launch,
+        },
         launch_profile::VersionProfile,
     },
     demo::StateResource,
@@ -42,11 +45,36 @@ struct LaunchRequest {
 }
 
 #[tauri::command]
-pub async fn scan_java(backend: State<'_, Backend>) -> Result<Vec<JavaInfo>, ApiError> {
-    let configured = backend.data.lock().unwrap().state.config.java.clone();
-    let managed_dir = backend.config_dir().join("java-runtimes");
+pub async fn scan_java(
+    backend: State<'_, Backend>,
+    refresh: Option<bool>,
+) -> Result<Vec<JavaInfo>, ApiError> {
+    let (configured, game_roots) = {
+        let data = backend.data.lock().unwrap();
+        let configured = data.state.config.java.clone();
+        let roots: Vec<PathBuf> = data
+            .state
+            .config
+            .game_roots
+            .iter()
+            .filter(|root| !root.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        (configured, roots)
+    };
+    let config_dir = backend.config_dir().to_path_buf();
+    let managed_dir = config_dir.join("java-runtimes");
+    let cache = Arc::clone(&backend.java_cache);
+    let force_refresh = refresh.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        scan_java_runtimes(&configured, &managed_dir)
+        cache
+            .scan(
+                &config_dir,
+                &configured,
+                &managed_dir,
+                &game_roots,
+                force_refresh,
+            )
             .into_iter()
             .map(|runtime| JavaInfo {
                 path: runtime.executable.to_string_lossy().into_owned(),
@@ -253,17 +281,32 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "实例目录结构无效。"))?;
         let version = VersionProfile::resolve(versions, &request.name)?;
         launch_phase(&backend, &request.task_id, "selectingJava")?;
-        let java = select_java(
+        let game_roots: Vec<PathBuf> = backend
+            .data
+            .lock()
+            .unwrap()
+            .state
+            .config
+            .game_roots
+            .iter()
+            .filter(|root| !root.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        let java = backend.java_cache.select(
+            backend.config_dir(),
             &request.settings.java,
             version.required_java(),
             &backend.config_dir().join("java-runtimes"),
+            &game_roots,
         )?;
+        let natives_fallback = backend.config_dir().join("natives");
         launch_phase(&backend, &request.task_id, "preparingFiles")?;
         prepare_launch(
             &version,
             LaunchOptions {
                 root,
                 version_dir: &request.instance,
+                natives_fallback_dir: Some(&natives_fallback),
                 java: &java,
                 player: &request.player,
                 ram_mb: request.settings.ram_mb.clamp(512, 65536) as u32,
@@ -308,7 +351,12 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
     let log_path = logs.join(format!("{}.log", request.session_id));
     data.games[game_index].status = "starting".into();
     let spawned = prepared.and_then(|launch| {
-        fs::create_dir_all(&logs)?;
+        fs::create_dir_all(&logs).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("无法创建游戏日志目录 {}：{error}", logs.display()),
+            )
+        })?;
         launch.spawn(&log_path)
     });
     let (mut child, _natives) = match spawned {
@@ -391,6 +439,13 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
         thread::sleep(Duration::from_millis(150));
     };
 
+    // 在全局锁外读取崩溃日志尾部的关键原因，避免持锁磁盘 I/O。
+    let crash_reason = if !exit.as_ref().is_ok_and(|status| status.success() || killed) {
+        diagnose_crash_log(&log_path)
+    } else {
+        None
+    };
+
     let mut data = backend.data.lock().unwrap();
     if let Some(game) = data
         .games
@@ -409,10 +464,16 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
         } else {
             game.status = "failed".into();
             let message = match exit {
-                Ok(status) => format!(
-                    "Minecraft 异常退出（{status}），日志：{}",
-                    log_path.display()
-                ),
+                Ok(status) => match crash_reason {
+                    Some(reason) => format!(
+                        "Minecraft 异常退出：{reason}（{status}），日志：{}",
+                        log_path.display()
+                    ),
+                    None => format!(
+                        "Minecraft 异常退出（{status}），日志：{}",
+                        log_path.display()
+                    ),
+                },
                 Err(error) => format!(
                     "无法读取游戏进程状态：{error}，日志：{}",
                     log_path.display()

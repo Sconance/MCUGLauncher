@@ -11,14 +11,14 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::implementation::{generated_id, list_demo_loaders};
+use super::generated_id;
 use crate::{
     core::{
         forge,
         game_sources::available_versions,
         meta_loader::MetaLoader,
         neoforge,
-        vanilla_download::{download_vanilla, safe_component},
+        vanilla_download::{download_vanilla_as, safe_component},
         wiki_themes::load_or_refresh_themes,
     },
     demo::StateResource,
@@ -72,12 +72,13 @@ pub async fn list_vanilla_themes(
     .map_err(|error| download_error("INTERNAL_ERROR", error))?
 }
 
-/// 提交原版安装任务，版本 ID 同时作为目标实例名。
+/// 提交原版安装任务；未指定 `instance_name` 时默认以版本 ID 作为目标实例名。
 #[tauri::command]
 pub fn install_vanilla(
     app: AppHandle,
     backend: State<'_, Backend>,
     minecraft_version: String,
+    instance_name: Option<String>,
 ) -> Result<SavedInfo, ApiError> {
     if !safe_component(&minecraft_version) {
         return Err(ApiError::validation(
@@ -86,7 +87,15 @@ pub fn install_vanilla(
             "版本 ID 无效。",
         ));
     }
-    submit_install(app, backend, VersionInstall::Vanilla(minecraft_version))
+    let instance_name = normalize_instance_name(instance_name, "无法安装原版。")?;
+    submit_install(
+        app,
+        backend,
+        VersionInstall::Vanilla {
+            version: minecraft_version,
+            instance_name,
+        },
+    )
 }
 
 #[tauri::command]
@@ -132,6 +141,7 @@ pub fn install_loader(
     minecraft_version: String,
     loader: String,
     loader_version: String,
+    instance_name: Option<String>,
 ) -> Result<SavedInfo, ApiError> {
     let kind = Loader::parse(&loader).ok_or_else(|| ApiError::unsupported("install_loader"))?;
     if !safe_component(&minecraft_version)
@@ -144,6 +154,18 @@ pub fn install_loader(
             "该加载器版本与 Minecraft 版本不兼容。",
         ));
     }
+    let instance_name =
+        normalize_instance_name(instance_name, &format!("无法安装 {}。", kind.name()))?;
+    if instance_name
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(&minecraft_version))
+    {
+        return Err(ApiError::validation(
+            format!("无法安装 {}。", kind.name()),
+            "instanceName",
+            "带加载器的实例名称不能与原版版本号相同。",
+        ));
+    }
     submit_install(
         app,
         backend,
@@ -151,8 +173,30 @@ pub fn install_loader(
             kind,
             minecraft_version,
             loader_version,
+            instance_name,
         },
     )
+}
+
+fn normalize_instance_name(
+    raw: Option<String>,
+    error_message: &str,
+) -> Result<Option<String>, ApiError> {
+    let Some(name) = raw
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !safe_component(name) {
+        return Err(ApiError::validation(
+            error_message,
+            "instanceName",
+            "实例名称包含非法字符或不能用作目录名。",
+        ));
+    }
+    Ok(Some(name.to_owned()))
 }
 
 #[derive(Clone, Copy)]
@@ -199,11 +243,15 @@ impl Loader {
 }
 
 pub(super) enum VersionInstall {
-    Vanilla(String),
+    Vanilla {
+        version: String,
+        instance_name: Option<String>,
+    },
     Modded {
         kind: Loader,
         minecraft_version: String,
         loader_version: String,
+        instance_name: Option<String>,
     },
 }
 
@@ -212,21 +260,30 @@ fn submit_install(
     backend: State<'_, Backend>,
     request: VersionInstall,
 ) -> Result<SavedInfo, ApiError> {
-    let (kind, title, version_id) = match &request {
-        VersionInstall::Vanilla(version) => (
-            "installVanilla",
-            format!("安装 Minecraft {version}"),
-            version.clone(),
-        ),
+    let version_id = request.profile();
+    let (kind, title) = match &request {
+        VersionInstall::Vanilla {
+            version,
+            instance_name,
+        } => {
+            let title = match instance_name {
+                Some(name) if name != version => format!("安装 Minecraft {version}（{name}）"),
+                _ => format!("安装 Minecraft {version}"),
+            };
+            ("installVanilla", title)
+        }
         VersionInstall::Modded {
             kind,
-            minecraft_version,
             loader_version,
-        } => (
-            "installLoader",
-            format!("安装 {} {loader_version}", kind.name()),
-            kind.profile_id(minecraft_version, loader_version),
-        ),
+            instance_name,
+            ..
+        } => {
+            let title = match instance_name {
+                Some(name) => format!("安装 {} {loader_version}（{name}）", kind.name()),
+                None => format!("安装 {} {loader_version}", kind.name()),
+            };
+            ("installLoader", title)
+        }
     };
     let root = PathBuf::from(backend.data.lock().unwrap().state.config.root());
     if !root.is_absolute() {
@@ -395,7 +452,10 @@ impl VersionInstall {
             .iter()
             .filter(|(key, _)| key.as_str() != "minecraft");
         let Some((loader, version)) = loaders.next() else {
-            return Ok(Self::Vanilla(game.clone()));
+            return Ok(Self::Vanilla {
+                version: game.clone(),
+                instance_name: None,
+            });
         };
         let kind = Loader::parse(loader.trim_end_matches("-loader"))
             .ok_or_else(|| invalid("整合包要求的加载器暂不支持。"))?;
@@ -406,23 +466,30 @@ impl VersionInstall {
             kind,
             minecraft_version: game.clone(),
             loader_version: version.clone(),
+            instance_name: None,
         })
     }
 
     pub(super) fn profile(&self) -> String {
         match self {
-            Self::Vanilla(game) => game.clone(),
+            Self::Vanilla {
+                version,
+                instance_name,
+            } => instance_name.clone().unwrap_or_else(|| version.clone()),
             Self::Modded {
                 kind,
                 minecraft_version,
                 loader_version,
-            } => kind.profile_id(minecraft_version, loader_version),
+                instance_name,
+            } => instance_name
+                .clone()
+                .unwrap_or_else(|| kind.profile_id(minecraft_version, loader_version)),
         }
     }
 
     pub(super) fn pack_details(&self) -> (&str, &'static str) {
         match self {
-            Self::Vanilla(game) => (game, "Vanilla"),
+            Self::Vanilla { version, .. } => (version, "Vanilla"),
             Self::Modded {
                 kind,
                 minecraft_version,
@@ -439,15 +506,27 @@ impl VersionInstall {
         report: &impl Fn(&str, Option<(u64, u64)>) -> io::Result<()>,
     ) -> io::Result<()> {
         match self {
-            Self::Vanilla(version) => download_vanilla(client, root, version, report),
+            Self::Vanilla {
+                version,
+                instance_name,
+            } => {
+                let target = instance_name.as_deref().unwrap_or(version);
+                download_vanilla_as(client, root, version, target, report)
+            }
             Self::Modded {
                 kind,
                 minecraft_version,
                 loader_version,
+                instance_name,
             } => match kind {
-                Loader::Meta(loader) => {
-                    loader.install(client, root, minecraft_version, loader_version, report)
-                }
+                Loader::Meta(loader) => loader.install(
+                    client,
+                    root,
+                    minecraft_version,
+                    loader_version,
+                    instance_name.as_deref(),
+                    report,
+                ),
                 Loader::NeoForge | Loader::Forge => {
                     let java = backend.data.lock().unwrap().state.config.java.clone();
                     let managed = backend.config_dir().join("java-runtimes");
@@ -460,6 +539,7 @@ impl VersionInstall {
                         root,
                         minecraft_version,
                         loader_version,
+                        instance_name.as_deref(),
                         &java,
                         &managed,
                         report,
@@ -539,4 +619,18 @@ pub(super) fn finish_install(
     task.phase = task.status.clone();
     task.updated_at = download_timestamp();
     data.touch(StateResource::Tasks);
+}
+
+/// 返回尚未接入在线来源的加载器示例版本。
+fn list_demo_loaders(minecraft_version: String, loader: String) -> LoaderListInfo {
+    let versions = match loader.to_lowercase().as_str() {
+        "quilt" => vec!["0.24.0", "0.23.2", "0.23.1"],
+        "forge" => vec!["47.2.0", "47.1.3", "47.0.19"],
+        _ => vec!["0.16.9", "0.16.8", "0.16.5", "0.15.11"],
+    };
+    LoaderListInfo {
+        minecraft_version,
+        loader,
+        versions: versions.into_iter().map(String::from).collect(),
+    }
 }

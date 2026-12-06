@@ -1,19 +1,18 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
+import { useToast } from "../../shell/toast";
 
 /**
- * 设置分区里的轻量状态行。
- *
- * 一个分区可能有多张卡片（存档、恢复、系统信息），用 key 区分各卡片的提示，
- * 避免一张卡片的操作结果覆盖另一张卡片的状态。
+ * 设置分区里的轻量状态提示，统一走左下角全局 Toast，避免在卡片内残留临时提示行。
  */
 export function useSettingsStatus() {
-  const [statuses, setStatuses] = useState<Record<string, string>>({});
+  const { notify } = useToast();
 
-  const say = useCallback((key: string, message: string) => {
-    setStatuses((previous) => ({ ...previous, [key]: message }));
-  }, []);
+  const say = useCallback(
+    (_key: string, message: string) => {
+      notify(message);
+    },
+    [notify],
+  );
 
-  const statusAt = useCallback((key: string) => statuses[key] ?? "", [statuses]);
-
-  return { say, statusAt };
+  return { say };
 }

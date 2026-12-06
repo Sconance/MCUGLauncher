@@ -29,7 +29,7 @@ const EMPTY_SOURCES: DataSourceSet = {
 export default function CommunitySettings({ active }: CommunitySettingsProps) {
     const { settings, resourceVersions, refreshSettingsResources } = useSettingsData();
     const settingsRevision = resourceVersions.settings?.revision ?? 0;
-    const { say, statusAt } = useSettingsStatus();
+    const { say } = useSettingsStatus();
     const [sources, setSources] = useState<DataSourceSet>(EMPTY_SOURCES);
     const [anonymous, setAnonymous] = useState(false);
     const [communityKey, setCommunityKey] = useState('');
@@ -150,9 +150,8 @@ export default function CommunitySettings({ active }: CommunitySettingsProps) {
                         使用默认
                     </button>
                 </div>
-                <p className="status">
-                    {statusAt('community:data') ||
-                        `当前使用${settings.dataSourceMode === 'custom' ? '自定义' : '默认'}数据源。`}
+                <p className="setting-subtitle">
+                    {`当前使用${settings.dataSourceMode === 'custom' ? '自定义' : '默认'}数据源。`}
                 </p>
             </SettingsCard>
 
@@ -236,10 +235,6 @@ export default function CommunitySettings({ active }: CommunitySettingsProps) {
                         {settings.hasAdminKey ? '本机已设置管理员密钥' : '尚未设置 · 首次输入即设置本机管理员密钥'}
                     </span>
                 </SettingRow>
-
-                {statusAt('community:identity') ? (
-                    <p className="status">{statusAt('community:identity')}</p>
-                ) : null}
             </SettingsCard>
         </div>
     );

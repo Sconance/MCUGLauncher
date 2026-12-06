@@ -1,79 +1,133 @@
 import { useEffect, useRef, useState } from "react";
+import type { LaunchToastOutcome } from "./launchFeedback";
 import "./LaunchToast.css";
 
-/** 进度爬升时长、补满时长、滑出时长（滑出与普通 toast 一致） */
-const RISE_MS = 1700;
-const FULL_MS = 260;
+/** 补满、终态停留与滑出动画时长（滑出时长与 LaunchToast.css 一致） */
+const FULL_MS = 240;
+const DONE_HOLD_MS = 420;
+const FAIL_HOLD_MS = 1600;
+const CANCEL_HOLD_MS = 300;
 const EXIT_MS = 180;
 
 interface LaunchToastProps {
   /** 实例名，显示在标题里 */
   name: string;
-  /** 启动请求：settle 之后才补满进度并滑出 */
-  task: Promise<unknown>;
-  /** 外部取消：停在当前进度、标题改成「已取消启动」并滑出 */
-  cancelled?: boolean;
-  /** 滑出动画播完 */
+  /** 当前启动结果态 */
+  outcome: LaunchToastOutcome;
+  /** 当前阶段或结果说明 */
+  detail: string;
+  /** 后端阶段映射出的目标进度（0–100） */
+  targetProgress: number;
+  /** 滑出动画播完后卸载 */
   onExit: () => void;
 }
 
+function titleFor(name: string, outcome: LaunchToastOutcome): string {
+  switch (outcome) {
+    case "cancelling":
+      return "正在取消启动";
+    case "cancelled":
+      return "已取消启动";
+    case "succeeded":
+      return `已启动 ${name}`;
+    case "failed":
+      return "启动失败";
+    default:
+      return `正在启动 ${name}`;
+  }
+}
+
 /**
- * 启动进度的特殊 toast：白色卡片，浮在底部按钮栏上方，
- * 带一条进度条；靠右时从右侧横向进出，居中时位于启动图标正上方、向上滑入并向下滑出。
+ * 启动进度的特殊 toast：浮在底部按钮栏上方，
+ * 展示真实启动阶段与进度；靠右时从右侧横向进出，居中时从启动图标正上方纵向进出。
  */
-export default function LaunchToast({ name, task, cancelled = false, onExit }: LaunchToastProps) {
-  const [progress, setProgress] = useState(0);
+export default function LaunchToast({
+  name,
+  outcome,
+  detail,
+  targetProgress,
+  onExit,
+}: LaunchToastProps) {
+  const [progress, setProgress] = useState(() => Math.min(96, Math.max(8, targetProgress)));
   const [leaving, setLeaving] = useState(false);
+
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const targetRef = useRef(targetProgress);
+  targetRef.current = targetProgress;
+  const outcomeRef = useRef(outcome);
+  outcomeRef.current = outcome;
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
-  const cancelledRef = useRef(cancelled);
-  cancelledRef.current = cancelled;
 
-  // 进度：爬到 90% 后等启动请求 settle，再补满
+  // 活跃阶段：平滑逼近后端阶段目标进度，并在长耗时阶段缓慢蠕动避免假死感
   useEffect(() => {
+    if (outcome !== "active") return;
     let frame = 0;
-    let settled = false;
-    let phase: "rise" | "full" = "rise";
-    let phaseStart = performance.now();
-
-    void task.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
+    let lastTime = performance.now();
 
     const tick = (now: number) => {
-      if (cancelledRef.current) return;
-      if (phase === "rise") {
-        const ratio = Math.min(1, (now - phaseStart) / RISE_MS);
-        setProgress(90 * (1 - Math.pow(1 - ratio, 2)));
-        if (ratio >= 1 && settled) {
-          phase = "full";
-          phaseStart = now;
-        }
-        frame = window.requestAnimationFrame(tick);
-        return;
+      if (outcomeRef.current !== "active") return;
+      const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const current = progressRef.current;
+      const target = Math.min(96, Math.max(current, targetRef.current));
+      const creepCeiling = Math.min(96, target + 6);
+      let next = current;
+
+      if (current < target - 0.15) {
+        const factor = 1 - Math.exp(-7 * dt);
+        next = current + (target - current) * factor;
+      } else if (current < creepCeiling) {
+        next = Math.min(creepCeiling, current + 1.8 * dt);
       }
-      const ratio = Math.min(1, (now - phaseStart) / FULL_MS);
-      setProgress(90 + 10 * ratio);
-      if (ratio >= 1) {
-        setLeaving(true);
-        return;
+
+      if (Math.abs(next - current) > 0.02) {
+        progressRef.current = next;
+        setProgress(next);
       }
       frame = window.requestAnimationFrame(tick);
     };
 
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, [task]);
+  }, [outcome]);
 
-  // 取消：停在当前进度直接滑出
+  // 成功态：快速补满至 100%，短暂停留后滑出
   useEffect(() => {
-    if (cancelled) setLeaving(true);
-  }, [cancelled]);
+    if (outcome !== "succeeded") return;
+    let frame = 0;
+    let holdTimer: number | null = null;
+    const startValue = progressRef.current;
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const ratio = Math.min(1, (now - startTime) / FULL_MS);
+      const next = startValue + (100 - startValue) * ratio;
+      progressRef.current = next;
+      setProgress(next);
+      if (ratio < 1) {
+        frame = window.requestAnimationFrame(tick);
+      } else {
+        holdTimer = window.setTimeout(() => setLeaving(true), DONE_HOLD_MS);
+      }
+    };
+
+    frame = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (holdTimer !== null) window.clearTimeout(holdTimer);
+    };
+  }, [outcome]);
+
+  // 失败 / 取消终态：短暂停留后滑出
+  useEffect(() => {
+    if (outcome !== "failed" && outcome !== "cancelled") return;
+    const delay = outcome === "failed" ? FAIL_HOLD_MS : CANCEL_HOLD_MS;
+    const timer = window.setTimeout(() => setLeaving(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [outcome]);
 
   // 滑出动画播完再通知父组件卸载
   useEffect(() => {
@@ -82,12 +136,20 @@ export default function LaunchToast({ name, task, cancelled = false, onExit }: L
     return () => window.clearTimeout(timer);
   }, [leaving]);
 
+  const statusLabel =
+    outcome === "failed" ? "失败" : outcome === "cancelled" ? "已取消" : `${Math.round(progress)}%`;
+
   return (
-    <div className={`launch-toast${leaving ? " is-leaving" : ""}`} role="status" aria-live="polite">
+    <div
+      className={`launch-toast is-${outcome}${leaving ? " is-leaving" : ""}`}
+      role={outcome === "failed" ? "alert" : "status"}
+      aria-live={outcome === "failed" ? "assertive" : "polite"}
+    >
       <div className="launch-toast-row">
-        <span className="launch-toast-title">{cancelled ? "已取消启动" : `正在启动 ${name}`}</span>
-        <span className="launch-toast-pct">{Math.round(progress)}%</span>
+        <span className="launch-toast-title">{titleFor(name, outcome)}</span>
+        <span className="launch-toast-pct">{statusLabel}</span>
       </div>
+      {detail.length > 0 ? <p className="launch-toast-detail">{detail}</p> : null}
       <div className="launch-toast-track">
         <span className="launch-toast-fill" style={{ width: `${progress}%` }} />
       </div>

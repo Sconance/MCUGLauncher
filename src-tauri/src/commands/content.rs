@@ -1,24 +1,22 @@
 //! 内容搜索、版本、加载器和收藏命令。
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use super::{
-    implementation::{generated_id, list_demo_content_versions, search_demo_content},
-    mod_download::error,
-};
+use super::{generated_id, mod_download::error};
 use crate::{
     core::mod_sources::{self, mcmod, modrinth, modrinth_search},
-    model::{ApiError, ContentSearchResult, ResourceVersionInfo, ResourceVersionsInfo},
+    demo::StateResource,
+    model::{
+        ApiError, ContentSearchResult, FavoriteInfo, ResourceKeyInfo, ResourceVersionInfo,
+        ResourceVersionsInfo, SavedInfo,
+    },
     state::Backend,
 };
 
 #[allow(unused_imports)]
-pub use super::vanilla::{install_loader, install_vanilla, list_loaders, list_vanilla_versions};
+pub use super::modrinth_pack::{confirm_pack, preview_pack};
 #[allow(unused_imports)]
-pub use super::{
-    implementation::toggle_bookmark,
-    modrinth_pack::{confirm_pack, preview_pack},
-};
+pub use super::vanilla::{install_loader, install_vanilla, list_loaders, list_vanilla_versions};
 
 /// 查询当前模组索引。桌面端默认使用 Modrinth。
 #[tauri::command]
@@ -225,4 +223,156 @@ fn modrinth_error(failure: reqwest::Error) -> ApiError {
         "NETWORK_ERROR",
         format!("Modrinth 请求失败：{}", failure.without_url()),
     )
+}
+
+/// 收藏或取消收藏资源项目。
+#[tauri::command]
+pub fn toggle_bookmark(
+    #[allow(unused_variables)] app: AppHandle,
+    backend: State<'_, Backend>,
+    id: String,
+    name: String,
+    description: String,
+    kind: String,
+    #[allow(unused_variables)] author: Option<String>,
+) -> SavedInfo {
+    let state = {
+        let mut data = backend.data.lock().unwrap();
+        let exists = data.state.favorites.iter().any(|item| item.id == id);
+        if exists {
+            data.state.favorites.retain(|item| item.id != id);
+        } else {
+            data.state.favorites.push(FavoriteInfo {
+                id: id.clone(),
+                kind,
+                name: name.clone(),
+                description,
+            });
+        }
+        data.mutating_snapshot(&[StateResource::Bookmarks])
+    };
+    if state.favorites.iter().any(|item| item.name == name) {
+        SavedInfo::changed(
+            format!("已收藏 {name}。"),
+            vec![ResourceKeyInfo {
+                kind: "bookmarks".into(),
+                instance_id: None,
+            }],
+            vec![id],
+        )
+    } else {
+        SavedInfo::changed(
+            format!("已取消收藏 {name}。"),
+            vec![ResourceKeyInfo {
+                kind: "bookmarks".into(),
+                instance_id: None,
+            }],
+            vec![id],
+        )
+    }
+}
+
+/// 搜索尚未接入在线来源的内置演示项目。
+fn search_demo_content(
+    backend: State<'_, Backend>,
+    category: String,
+    query: String,
+    game: Option<String>,
+    loader: Option<String>,
+) -> ContentSearchResult {
+    let keyword = query.to_lowercase();
+    let items = backend
+        .data
+        .lock()
+        .unwrap()
+        .content
+        .iter()
+        .filter(|item| {
+            keyword.is_empty()
+                || item.name.to_lowercase().contains(&keyword)
+                || item.description.to_lowercase().contains(&keyword)
+                || item
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(&keyword))
+        })
+        .filter(|item| category.is_empty() || item.category == category)
+        .filter(|item| match game.as_deref() {
+            Some(game) if !game.is_empty() => item.game_versions.iter().any(|entry| entry == game),
+            _ => true,
+        })
+        .filter(|item| match loader.as_deref() {
+            Some(loader) if !loader.is_empty() => item.loaders.iter().any(|entry| entry == loader),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    ContentSearchResult {
+        category,
+        request_id: "req-1".into(),
+        items,
+    }
+}
+
+/// 返回内置演示项目的示例版本。
+fn list_demo_content_versions(
+    backend: State<'_, Backend>,
+    id: String,
+    request_id: Option<String>,
+    game: Option<String>,
+    loader: Option<String>,
+) -> ResourceVersionsInfo {
+    let name = backend
+        .data
+        .lock()
+        .unwrap()
+        .content
+        .iter()
+        .find(|item| item.id == id)
+        .map(|item| item.name.clone())
+        .unwrap_or_else(|| id.clone());
+    let target_game = game.as_deref().unwrap_or_default().trim();
+    let target_loader = loader
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let sample = [
+        ("1.21.4", "fabric", "release"),
+        ("1.21.4", "neoforge", "release"),
+        ("1.21.4", "neoforge", "beta"),
+        ("1.21.1", "fabric", "release"),
+        ("1.20.1", "forge", "release"),
+    ];
+    let versions = sample
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (mc, ld, _))| {
+            (target_game.is_empty() || *mc == target_game)
+                && (target_loader.is_empty() || *ld == target_loader)
+        })
+        .map(|(index, (version, ld, vtype))| ResourceVersionInfo {
+            id: format!("{id}-{index}"),
+            name: format!("{name} {version} ({ld})"),
+            files: vec![format!("{id}-{version}-{ld}.jar")],
+            game_versions: vec![version.into()],
+            loaders: vec![ld.into()],
+            version_type: vtype.into(),
+        })
+        .collect();
+    ResourceVersionsInfo {
+        request_id: request_id.unwrap_or_else(|| id.clone()),
+        token: format!("token-{id}"),
+        game: if target_game.is_empty() {
+            "不限游戏版本".into()
+        } else {
+            target_game.into()
+        },
+        loader: if target_loader.is_empty() {
+            "不限加载器".into()
+        } else {
+            target_loader
+        },
+        items: versions,
+    }
 }

@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::core::paths::existing_child;
+use crate::core::{game_launch::is_isolated_instance, paths::existing_child};
 
 pub(crate) fn game_dir(instance: &Path) -> io::Result<PathBuf> {
     let versions = instance
@@ -41,6 +41,9 @@ pub(crate) fn game_dir(instance: &Path) -> io::Result<PathBuf> {
             io::ErrorKind::InvalidInput,
             "实例路径不是目录。",
         ));
+    }
+    if is_isolated_instance(&instance) {
+        return Ok(instance);
     }
     Ok(root)
 }

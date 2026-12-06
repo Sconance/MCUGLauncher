@@ -62,6 +62,7 @@ pub(crate) fn install(
     root: &Path,
     game: &str,
     version: &str,
+    instance_name: Option<&str>,
     java: &str,
     managed_java: &Path,
     report: impl FnMut(&str, Option<(u64, u64)>) -> io::Result<()>,
@@ -73,6 +74,7 @@ pub(crate) fn install(
         ));
     }
     let id = profile_id(game, version);
+    let target_name = instance_name.unwrap_or(&id);
     let coordinate = format!("{game}-{version}");
     let url = format!("{MAVEN}/{coordinate}/forge-{coordinate}-installer.jar");
     loader_install::install(
@@ -83,6 +85,7 @@ pub(crate) fn install(
         managed_java,
         Installer {
             id: &id,
+            target_name,
             url: &url,
             flag: "--installClient",
             identifies: is_loader_library,

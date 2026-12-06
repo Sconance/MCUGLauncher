@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { resetWindow as resetWindowCommand } from "../../api/commands/settings";
 import { AppSelect } from "../../components/AppInput";
 import { useI18n } from "../../i18n";
 import { setBackgroundStyle, useBackgroundStyle } from "../../shell/backgroundStyle";
 import { setHomeAlignment, useHomeAlignment } from "../../shell/homeAlignment";
+import { useToast } from "../../shell/toast";
 import SettingRow from "./SettingRow";
 import SettingsCard from "./SettingsCard";
 import WallpaperSettings from "./WallpaperSettings";
@@ -15,8 +16,7 @@ interface AppearanceSettingsProps {
 /** 外观：个性化（背景样式等）、语言、主页对齐与窗口尺寸。 */
 export default function AppearanceSettings({ active }: AppearanceSettingsProps) {
   const { locale, setLocale, t, packs, labelOf, builtinCodes, importPack, removePack } = useI18n();
-  const [languageStatus, setLanguageStatus] = useState("");
-  const [windowStatus, setWindowStatus] = useState("");
+  const { notify } = useToast();
   const backgroundStyle = useBackgroundStyle();
   const homeAlignment = useHomeAlignment();
   const languageInput = useRef<HTMLInputElement>(null);
@@ -28,14 +28,14 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
     if (!file) return;
     try {
       const pack = importPack(await file.text());
-      setLanguageStatus(
+      notify(
         t("settings.languageImported", {
           name: pack.nativeName ?? pack.name ?? pack.code,
           code: pack.code,
         }),
       );
     } catch (error) {
-      setLanguageStatus(error instanceof Error ? error.message : "导入失败。");
+      notify(error instanceof Error ? error.message : "导入失败。");
     } finally {
       if (languageInput.current) languageInput.current.value = "";
     }
@@ -86,7 +86,6 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
                 value={locale}
                 onChange={(event) => {
                   setLocale(event.target.value);
-                  setLanguageStatus("");
                 }}
               >
                 {packs.map((pack) => (
@@ -104,7 +103,6 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
                   className="btn ghost"
                   onClick={() => {
                     removePack(locale);
-                    setLanguageStatus("");
                   }}
                 >
                   {t("settings.languageRemove")}
@@ -112,9 +110,7 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
               )}
             </div>
           }
-        >
-          {languageStatus.length > 0 ? <span className="setting-subtitle">{languageStatus}</span> : null}
-        </SettingRow>
+        />
         <input
           ref={languageInput}
           type="file"
@@ -158,16 +154,18 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
               type="button"
               className="btn ghost"
               onClick={() =>
-                void resetWindowCommand().then((result) => setWindowStatus(result.message))
+                void resetWindowCommand()
+                  .then((result) => notify(result.message))
+                  .catch((error) =>
+                    notify(error instanceof Error ? error.message : "重置窗口尺寸失败。"),
+                  )
               }
             >
               恢复默认
             </button>
           }
         >
-          <span className="setting-subtitle">
-            {windowStatus || "将启动器窗口重置为 1200 × 780"}
-          </span>
+          <span className="setting-subtitle">将启动器窗口恢复到默认大小</span>
         </SettingRow>
       </SettingsCard>
     </div>
