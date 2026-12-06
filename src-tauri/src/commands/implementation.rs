@@ -899,11 +899,9 @@ pub async fn test_data_source(name: String, url: String) -> Result<TestResultInf
                 }
             };
             match client.head(&probe_url).send() {
-                Ok(response) => data_source_probe::report_https(
-                    Some(response.status().as_u16()),
-                    None,
-                    started,
-                ),
+                Ok(response) => {
+                    data_source_probe::report_https(Some(response.status().as_u16()), None, started)
+                }
                 Err(error) => {
                     data_source_probe::report_https(None, Some(&error.to_string()), started)
                 }
@@ -1027,7 +1025,8 @@ pub fn open_folder(
     // `Path::new("").join("mods")` 得到的是相对路径 `"mods"`（不是空串），
     // 于是下面的 `create_dir_all` 会在**进程当前工作目录**下建出 `mods` /
     // `saves`，把文件系统搞乱。所以这里判的是 `root`，不是拼出来的 `path`。
-    if root.trim().is_empty() && matches!(kind.as_str(), "root" | "mods" | "saves" | "screenshots") {
+    if root.trim().is_empty() && matches!(kind.as_str(), "root" | "mods" | "saves" | "screenshots")
+    {
         return Err(ApiError {
             code: "VALIDATION_ERROR".into(),
             message: "还没有设置游戏目录，请先在设置里选择。".into(),

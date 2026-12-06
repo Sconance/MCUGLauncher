@@ -123,7 +123,7 @@ pub fn parse_url(url: &str) -> Result<Target, String> {
     // `http://host?x=1` 会得到 `?x=1`，直接拼进请求行会变成
     // `HEAD ?x=1 HTTP/1.1`——非法请求行，服务器回 400，合法 URL 被判失败。
     // 路径为空时补一个 `/`。
-    let path = if path.starts_with('?') {
+    let path = if path.starts_with("?") {
         format!("/{path}")
     } else if path.is_empty() {
         "/".to_string()

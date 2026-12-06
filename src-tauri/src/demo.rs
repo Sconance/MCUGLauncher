@@ -337,29 +337,28 @@ impl Data {
         };
 
         // 离线账号可以指定本地皮肤；正版与 MUA 的皮肤来自认证站，不在这里覆盖。
-        if kind == "offline" {
-            if let Some(path) = self
+        if kind == "offline"
+            && let Some(path) = self
                 .state
                 .config
                 .offline_skin
                 .as_deref()
                 .filter(|path| !path.is_empty())
-            {
-                // 读不到文件时 `data_url_for_skin` 会退回内置占位图，
-                // 此时 `fallback` 必须是 true，否则界面会把占位图当成真实皮肤。
-                let image = data_url_for_skin(Path::new(path));
-                let fallback = image.starts_with('/');
-                return AvatarInfo {
-                    image,
-                    label: Path::new(path)
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "本地皮肤".into()),
-                    fallback,
-                    account: kind.into(),
-                    player: player.into(),
-                };
-            }
+        {
+            // 读不到文件时 `data_url_for_skin` 会退回内置占位图，
+            // 此时 `fallback` 必须是 true，否则界面会把占位图当成真实皮肤。
+            let image = data_url_for_skin(Path::new(path));
+            let fallback = image.starts_with('/');
+            return AvatarInfo {
+                image,
+                label: Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "本地皮肤".into()),
+                fallback,
+                account: kind.into(),
+                player: player.into(),
+            };
         }
 
         avatar_for(player, kind)
