@@ -106,6 +106,8 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 配置文件的 `gameRoots` 按列表保存目录，第一项为当前目录。启动时会迁移旧文件的 `root` 字段。`get_settings.root` 仍返回当前目录，新增目录使用已存在的绝对路径，`list_instances` 读取当前目录的实例，`list_all_instances` 扫描全部登记目录并合并实例清单。移除目录仅更新配置，不删除磁盘文件。
 
+`mcuglauncher.conf.json` 使用可选字段 `selectedInstanceId` 和 `activeAccountId` 保存当前选择。旧配置缺少字段时，对应选择为空。启动时仅在 ID 仍存在于当前目录的实例清单或账号列表时恢复，空选择在配置文件中省略，在 `get_overview` 中返回 `null`。切换选择时原子替换配置文件。删除当前账号、刷新后实例已不在清单中，或移除当前实例所属根目录时，清除对应选择。
+
 ### 存档
 
 | 命令 | 参数 | 返回 | 说明 |

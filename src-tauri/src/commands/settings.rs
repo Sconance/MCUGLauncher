@@ -63,6 +63,7 @@ fn select_game_root(
     let root = Path::new(&path);
     let catalog = local_instances::scan(root).map_err(|error| game_root_error(root, error))?;
     config.select_root(path);
+    config.retain_instance_selection(&catalog);
     Ok(catalog)
 }
 
@@ -194,6 +195,14 @@ pub fn remove_game_root(
     root: String,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
+    remove_registered_root(&backend, root, expected_revision)
+}
+
+fn remove_registered_root(
+    backend: &Backend,
+    root: String,
+    expected_revision: u64,
+) -> Result<SavedInfo, ApiError> {
     let mut data = backend.data.lock().unwrap();
     data.ensure_settings_revision(expected_revision)?;
     let mut config = data.state.config.clone();
@@ -208,6 +217,7 @@ pub fn remove_game_root(
     config.remove_root(&root);
     let active_root_removed = data.state.config.root() == root;
     let catalog = if active_root_removed {
+        config.selected_instance_id = None;
         let next_root = config.root().to_owned();
         Some(if next_root.is_empty() {
             local_instances::scan(Path::new(""))
@@ -667,6 +677,34 @@ pub fn verify_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_active_root_clears_instance_selection_on_disk() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().join("game");
+        let instance = root.join("versions").join("test");
+        std::fs::create_dir_all(&instance).unwrap();
+        std::fs::write(instance.join("test.json"), br#"{"id":"test"}"#).unwrap();
+        let directory = temp.path().join("config");
+        let backend = Backend::open(directory.clone(), || Ok(root.clone())).unwrap();
+        let revision = {
+            let mut data = backend.data.lock().unwrap();
+            let instance_id = data.state.instances[0].id.clone();
+            backend.select_instance(&mut data, &instance_id).unwrap();
+            data.revisions.settings
+        };
+
+        remove_registered_root(&backend, root.to_str().unwrap().into(), revision).unwrap();
+        assert_eq!(
+            backend.data.lock().unwrap().state.selected_instance_id,
+            None
+        );
+        let config =
+            LauncherConfig::load_or_create(&directory, || panic!("existing config")).unwrap();
+        assert_eq!(config.selected_instance_id, None);
+        assert!(config.game_roots.is_empty());
+        assert!(instance.is_dir());
+    }
 
     #[test]
     fn window_reset_errors_report_clear_codes_and_retryability() {

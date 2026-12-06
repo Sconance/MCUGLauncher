@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use crate::model::DataSourceSet;
+use crate::model::{DataSourceSet, InstanceCatalogInfo};
 
 pub(crate) const FILE_NAME: &str = "mcuglauncher.conf.json";
 
@@ -24,6 +24,10 @@ pub(crate) struct LauncherConfig {
     legacy_root: Option<String>,
     #[serde(default)]
     pub game_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_account_id: Option<String>,
     pub java: String,
     pub width: i32,
     pub height: i32,
@@ -60,6 +64,8 @@ impl Default for LauncherConfig {
         Self {
             legacy_root: None,
             game_roots: Vec::new(),
+            selected_instance_id: None,
+            active_account_id: None,
             java: String::new(),
             width: 1280,
             height: 720,
@@ -80,6 +86,16 @@ impl Default for LauncherConfig {
 }
 
 impl LauncherConfig {
+    pub(crate) fn retain_instance_selection(&mut self, catalog: &InstanceCatalogInfo) {
+        if self
+            .selected_instance_id
+            .as_ref()
+            .is_some_and(|id| !catalog.items.iter().any(|instance| &instance.id == id))
+        {
+            self.selected_instance_id = None;
+        }
+    }
+
     pub(crate) fn root(&self) -> &str {
         self.game_roots.first().map_or("", String::as_str)
     }

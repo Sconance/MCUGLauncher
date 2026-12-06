@@ -3,15 +3,11 @@
 //! 这些命令只负责读取或切换稳定 ID；资源数据通过 `ResourceSnapshot` 返回，
 //! 前端据此执行 epoch/revision 校验。
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 use tauri::{AppHandle, State};
 
 use super::settings::game_root_error;
 use crate::{
-    demo::StateResource,
     local_instances,
     model::{
         ApiError, InstanceCatalogInfo, LauncherOverview, ResourceKeyInfo, ResourceSnapshot,
@@ -143,25 +139,7 @@ pub fn select_instance(
     backend: State<'_, Backend>,
     instance_id: String,
 ) -> Result<SavedInfo, ApiError> {
-    let state = {
-        let mut data = backend.data.lock().unwrap();
-        if !data
-            .state
-            .instances
-            .iter()
-            .any(|item| item.id == instance_id)
-        {
-            return Err(ApiError {
-                code: "NOT_FOUND".into(),
-                message: "实例不存在。".into(),
-                retryable: false,
-                field_errors: HashMap::new(),
-            });
-        }
-        data.state.selected_instance_id = Some(instance_id.clone());
-        data.mutating_snapshot(&[StateResource::Overview])
-    };
-    drop(state);
+    backend.select_instance(&mut backend.data.lock().unwrap(), &instance_id)?;
     Ok(SavedInfo::changed(
         "当前实例已切换。",
         vec![
