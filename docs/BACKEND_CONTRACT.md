@@ -204,10 +204,11 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 
 ## 5. 演示后端之外的原生适配
 
-Rust 侧已接入原生文件和目录选择器。两条命令都接受可选的 `title` 和 `defaultDirectory`，返回选中的本地路径字符串，取消时返回 `null`。游戏目录登记由 `save_settings` 负责。
+Rust 侧已接入原生路径选择器。各选择命令返回选中的本地路径字符串，取消时返回 `null`。`pick_file` 和 `pick_folder` 接受可选的 `title` 和 `defaultDirectory`。`pick_save` 接受可选的 `title`、`defaultPath` 和 `filters`（`{ name, extensions }[]`，扩展名不带点）。`defaultPath` 可填写建议文件名或带目录的文件路径。游戏目录登记由 `save_settings` 负责。
 
 | 命令 / 插件 | 用途 |
 | --- | --- |
 | `pick_file` | 选择 Java、皮肤、整合包、本地导入文件 |
 | `pick_folder` | 在桌面端选择游戏目录、下载目录 |
+| `pick_save` | 选择整合包等文件的保存位置 |
 | `open_folder` | 在桌面端打开对应本地目录（`root`/`config`/`mods`/`saves`/`screenshots`/`version`） |

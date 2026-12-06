@@ -4,9 +4,9 @@ import navMicrosoft from "../assets/icons/nav/nav-microsoft.svg";
 import navMua from "../assets/icons/nav/nav-mua.svg";
 import navOffline from "../assets/icons/nav/nav-offline.svg";
 import * as accounts from "../api/commands/accounts";
+import { pickFile } from "../api/commands/pathPicker";
 import { AppInput } from "../components/AppInput";
 import Modal from "../components/Modal";
-import PathPrompt from "../components/PathPrompt";
 import SplitPage from "../components/SplitPage";
 import type { NavItem } from "../components/SectionNav";
 import { useToast } from "../shell/toast";
@@ -56,7 +56,6 @@ export default function AccountPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [muaAccount, setMuaAccount] = useState("");
   const [muaPassword, setMuaPassword] = useState("");
-  const [skinPrompt, setSkinPrompt] = useState(false);
 
   if (!overview || !accountList) {
     return (
@@ -67,12 +66,6 @@ export default function AccountPage() {
   }
 
   const activeAccount = accountList.find((account) => account.id === overview.activeAccountId) ?? null;
-  const offline = activeAccount?.kind === "offline";
-  const skinHint = !offline
-    ? "在线账号的皮肤来自认证站，不能在此选择本地皮肤。"
-    : avatar?.fallback
-      ? "正在使用默认头像；离线模式可选择本地皮肤。"
-      : "本地皮肤仅对离线账号生效";
 
   const openAdd = () => {
     setModalStatus("");
@@ -140,6 +133,15 @@ export default function AccountPage() {
     if (await selectAccount(offlineAccount)) {
       setSource("offline");
       close();
+    }
+  };
+
+  const chooseSkin = async () => {
+    try {
+      const path = await pickFile({ title: "选择本地 PNG 皮肤" });
+      if (path) await applySkin(path);
+    } catch (error) {
+      notify(errorText(error));
     }
   };
 
@@ -242,7 +244,7 @@ export default function AccountPage() {
                           ) : null}
                           {isActive && account.kind === "offline" ? (
                             <>
-                              <button type="button" className="btn ghost" onClick={() => setSkinPrompt(true)}>
+                              <button type="button" className="btn ghost" onClick={() => void chooseSkin()}>
                                 选择皮肤
                               </button>
                               <button type="button" className="btn ghost" onClick={() => void applySkin("")}>
@@ -318,19 +320,6 @@ export default function AccountPage() {
         </Modal>
       ) : null}
 
-      {skinPrompt ? (
-        <PathPrompt
-          title="选择本地皮肤"
-          label="PNG 皮肤路径"
-          initial="D:/Skins/skin.png"
-          hint={skinHint}
-          onCancel={() => setSkinPrompt(false)}
-          onConfirm={(path) => {
-            setSkinPrompt(false);
-            void applySkin(path);
-          }}
-        />
-      ) : null}
     </>
   );
 }

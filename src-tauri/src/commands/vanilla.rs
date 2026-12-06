@@ -540,8 +540,7 @@ impl VersionInstall {
                         minecraft_version,
                         loader_version,
                         instance_name.as_deref(),
-                        &java,
-                        &managed,
+                        (&java, &managed),
                         report,
                     )
                 }

@@ -111,7 +111,7 @@ const DEMO_METHODS = [
   "save_server", "delete_server", "ping_server", "start_login", "get_login_session",
   "select_login_profile", "cancel_login", "scan_java", "verify_key", "test_data_source",
   "list_vanilla_versions", "list_loaders", "search_content", "list_content_versions",
-  "check_updates", "open_folder", "read_log", "pick_file", "pick_folder", "reset_window",
+  "check_updates", "open_folder", "read_log", "pick_file", "pick_folder", "pick_save", "reset_window",
   "backup_saves", "list_save_backups", "restore_save", "queue_content_version",
   "save_recommendations", "save_custom_sources", "use_data_sources", "remove_game_root",
   "set_offline_skin",
@@ -333,6 +333,7 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       return "[demo] 这是演示日志。真实日志由内核读取。" as T;
     case "pick_file":
     case "pick_folder":
+    case "pick_save":
       return null as T;
     case "open_folder":
     case "reset_window":
