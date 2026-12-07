@@ -5,6 +5,7 @@ import {
   KernelError,
   kernelRuntime,
   kernelTransport,
+  type KernelCommand,
   type KernelTransport,
 } from "@mcugl/frontpack-sdk";
 import type { ApiError } from "../types/generated";
@@ -140,10 +141,10 @@ async function invokeViaKernel<T>(command: string, args?: Record<string, unknown
 }
 
 /**
- * 业务内核命令唯一入口（对应 `mcugl.kernel/v1` 公开方法表）。
+ * 业务内核命令唯一入口（对应 `@mcugl/frontpack-sdk` 的 `KernelCommand` 公开方法表）。
  * 命令名与参数约定见 docs/KERNEL_API_V1.md 与 docs/BACKEND_CONTRACT.md。
  */
-export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export async function call<T>(command: KernelCommand, args?: Record<string, unknown>): Promise<T> {
   if (HOST_COMMAND_SET.has(command)) {
     throw new BackendError(
       `命令 "${command}" 属于宿主管理接口，请改用 callHost() 调用以保持内核与宿主边界清晰。`,

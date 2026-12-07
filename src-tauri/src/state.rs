@@ -602,7 +602,7 @@ mod tests {
         );
         assert_eq!(
             backend
-                .forget_account(&mut data, "account-demo-offline")
+                .forget_account(&mut data, "missing")
                 .unwrap_err()
                 .code,
             "NOT_FOUND"
@@ -617,11 +617,29 @@ mod tests {
                 .any(|account| account.id == account_id)
         );
         assert_eq!(data.state.active_account_id, None);
+        backend
+            .forget_account(&mut data, "account-demo-offline")
+            .unwrap();
+        assert!(
+            !data
+                .state
+                .accounts
+                .iter()
+                .any(|account| account.id == "account-demo-offline")
+        );
         drop(data);
         drop(backend);
 
         let backend = Backend::open(directory, || panic!("existing config")).unwrap();
-        assert_eq!(backend.data.lock().unwrap().state.active_account_id, None);
+        let data = backend.data.lock().unwrap();
+        assert_eq!(data.state.active_account_id, None);
+        assert!(
+            !data
+                .state
+                .accounts
+                .iter()
+                .any(|account| account.id == "account-demo-offline")
+        );
     }
 
     #[test]

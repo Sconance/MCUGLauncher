@@ -35,10 +35,13 @@ pub const METHODS: &[&str] = &[
     "ping_server",
     // 账号
     "read_avatar",
+    "read_cape",
+    "export_skin",
     "start_login",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
+    "add_offline_account",
     "select_account",
     "forget_account",
     "set_offline_skin",
@@ -238,7 +241,7 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 69);
+        assert_eq!(METHODS.len(), 72);
         // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
         // 数据源测试、窗口重置、目录打开与密钥校验。
         assert_eq!(DEMO_UNSUPPORTED.len(), 8);

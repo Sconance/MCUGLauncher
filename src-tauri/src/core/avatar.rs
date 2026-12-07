@@ -191,7 +191,10 @@ impl AvatarCache {
 
         // 3. 向 Mojang Session Server 拉取最新皮肤与披风并落盘缓存；断网时兜底使用本地旧缓存
         match fetch_microsoft_textures(uuid) {
-            Ok((skin_bytes, cape_bytes)) => {
+            Ok(FetchedMicrosoftTextures {
+                skin: skin_bytes,
+                cape: cape_bytes,
+            }) => {
                 let cape_data_url = match cape_bytes {
                     Some(bytes) => {
                         if let Some(path) = cape_disk_path.as_deref() {
@@ -637,7 +640,13 @@ fn normalize_mojang_texture_url(raw: &str) -> Option<String> {
     Some(url.into())
 }
 
-fn fetch_microsoft_textures(uuid: &str) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>), String> {
+#[derive(Default)]
+struct FetchedMicrosoftTextures {
+    skin: Option<Vec<u8>>,
+    cape: Option<Vec<u8>>,
+}
+
+fn fetch_microsoft_textures(uuid: &str) -> Result<FetchedMicrosoftTextures, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
@@ -652,7 +661,7 @@ fn fetch_microsoft_textures(uuid: &str) -> Result<(Option<Vec<u8>>, Option<Vec<u
     if response.status() == reqwest::StatusCode::NO_CONTENT
         || response.status() == reqwest::StatusCode::NOT_FOUND
     {
-        return Ok((None, None));
+        return Ok(FetchedMicrosoftTextures::default());
     }
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
@@ -698,7 +707,10 @@ fn fetch_microsoft_textures(uuid: &str) -> Result<(Option<Vec<u8>>, Option<Vec<u
         is_valid_png_bytes(&bytes).then(|| bytes.to_vec())
     });
 
-    Ok((skin_bytes, cape_bytes))
+    Ok(FetchedMicrosoftTextures {
+        skin: skin_bytes,
+        cape: cape_bytes,
+    })
 }
 
 fn skin_label(path: &Path) -> String {
