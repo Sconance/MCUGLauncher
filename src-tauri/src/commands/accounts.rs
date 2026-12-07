@@ -100,6 +100,24 @@ pub fn select_account(
     ))
 }
 
+/// 创建本机离线账号。
+#[tauri::command]
+pub fn add_offline_account(
+    backend: State<'_, Backend>,
+    player: String,
+) -> Result<SavedInfo, ApiError> {
+    let mut data = backend.data.lock().unwrap();
+    let id = backend.add_offline_account(&mut data, &player)?;
+    Ok(SavedInfo::changed(
+        "离线账号已创建。",
+        vec![ResourceKeyInfo {
+            kind: "accounts".into(),
+            instance_id: None,
+        }],
+        vec![id],
+    ))
+}
+
 /// 按稳定 ID 移除本机保存的账号。
 #[tauri::command]
 pub fn forget_account(

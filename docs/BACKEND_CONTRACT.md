@@ -79,12 +79,17 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | `select_login_profile` | `authSessionId`, `profileId?` | `LoginSessionInfo` | 保留给多档案服务。微软的单一档案自动保存，可用该档案的 UUID 或账号 ID 重复确认，也可省略 `profileId` |
 | `cancel_login` | `authSessionId` | `LoginSessionInfo` | 取消进行中的会话，唤醒并停止轮询。已结束的会话返回原状态 |
 | `select_account` | `accountId` | `SavedInfo` | 按稳定 ID 切换当前账号，推送 `state`、`avatar` |
-| `forget_account` | `accountId` | `SavedInfo` | 按稳定 ID 移除微软账号与对应的系统凭据。离线账号不可删除 |
+| `add_offline_account` | `player` | `SavedInfo` | 创建离线账号。成功时 `changed` 包含 `accounts`，`entityIds` 包含新账号 ID |
+| `forget_account` | `accountId` | `SavedInfo` | 按稳定 ID 移除账号，并清空被删除账号的当前选择。微软账号同时移除系统凭据。未知账号返回 `NOT_FOUND` |
 | `set_offline_skin` | `path` | `AvatarInfo` | 设置/清除本地皮肤，推送 `avatar` |
 
 设备码阶段返回 `authSessionId`、`authorizationUrl` 和 `userCode`。浏览器打开 `authorizationUrl`，需要时粘贴 `userCode`。后端按 Microsoft 提供的间隔轮询，`slow_down` 后增加五秒。授权后自动完成 Xbox 和 Minecraft 认证、检查权益并保存 Java 档案，返回 `succeeded { authSessionId, accountId }`。授权拒绝和认证错误返回 `failed` 与结构化错误，设备码失效返回 `expired`。会话存在于内存，进程重启会清除。只要取消先于账号保存，正在途中的网络请求就不会导致迟到的账号写入。当前账号通过 `select_account` 切换。
 
-微软账号的 `id`、`kind`、`player`、`uuid` 保存到与 `mcuglauncher.conf.json` 同目录的 `microsoft-accounts.json`，启动时恢复。微软 refresh token、Minecraft access token 与其到期时间保存在 Windows Credential Manager、macOS Keychain 或 Linux Secret Service。令牌不进入 DTO 或账号 JSON。在线启动使用 `msa` 与有效的 Minecraft access token，按账号串行刷新，Minecraft 令牌使用服务端的 `expires_in`。
+与 `mcuglauncher.conf.json` 同目录的 `accounts.json` 保存账号记录数组。每条记录包含 `id`、`kind`（`offline` 或 `microsoft`）、`player`、`uuid`。账号列表通过同目录临时文件原子替换。启动时仅在新文件缺失时迁移旧 `microsoft-accounts.json`，保留旧文件和微软账号 ID。若列表没有离线账号，启动时创建并保存 `LocalPlayer`。当前选择由配置中的 `activeAccountId` 保存，旧版默认离线账号的选择会迁移到新的 `LocalPlayer` ID。
+
+离线用户名须为 1–16 位 ASCII 字母、数字或下划线，使用与离线启动相同的校验。非法名称返回 `VALIDATION_ERROR`，列表已有同名（区分大小写）或同 UUID 的账号则返回 `CONFLICT`。ID 使用 `offline:<uuid>`，UUID 由 `OfflinePlayer:<player>` 派生。创建后可通过 `select_account` 选用。
+
+微软 refresh token、Minecraft access token 与其到期时间保存在 Windows Credential Manager、macOS Keychain 或 Linux Secret Service。令牌不进入 DTO 或账号 JSON。在线启动使用 `msa` 与有效的 Minecraft access token，按账号串行刷新，Minecraft 令牌使用服务端的 `expires_in`。
 
 ### 设置与系统
 

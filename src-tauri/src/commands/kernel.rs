@@ -40,6 +40,7 @@ pub const METHODS: &[&str] = &[
     "select_login_profile",
     "cancel_login",
     "select_account",
+    "add_offline_account",
     "forget_account",
     "set_offline_skin",
     // 设置与系统
@@ -238,7 +239,7 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 69);
+        assert_eq!(METHODS.len(), 70);
         // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
         // 数据源测试、窗口重置、目录打开与密钥校验。
         assert_eq!(DEMO_UNSUPPORTED.len(), 8);

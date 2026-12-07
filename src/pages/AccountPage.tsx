@@ -57,6 +57,8 @@ export default function AccountPage() {
   const [view, setView] = useState<AccountView>("grid");
   const [modalStatus, setModalStatus] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const [offlinePlayer, setOfflinePlayer] = useState("");
+  const [offlineBusy, setOfflineBusy] = useState(false);
   const [muaAccount, setMuaAccount] = useState("");
   const [muaPassword, setMuaPassword] = useState("");
   const [deviceCode, setDeviceCode] = useState<DeviceCode | null>(null);
@@ -201,15 +203,20 @@ export default function AccountPage() {
     }
   };
 
-  const switchOffline = async (close: () => void) => {
-    const offlineAccount = accountList.find((account) => account.kind === "offline");
-    if (!offlineAccount) {
-      setModalStatus("离线账号不可用。");
-      return;
-    }
-    if (await selectAccount(offlineAccount)) {
+  const createOffline = async (close: () => void) => {
+    setOfflineBusy(true);
+    setModalStatus("");
+    try {
+      const result = await accounts.addOfflineAccount(offlinePlayer);
+      await refreshState();
       setSource("offline");
+      setOfflinePlayer("");
+      notify(result.message);
       close();
+    } catch (error) {
+      setModalStatus(errorText(error));
+    } finally {
+      setOfflineBusy(false);
     }
   };
 
@@ -314,11 +321,9 @@ export default function AccountPage() {
                               使用
                             </button>
                           ) : null}
-                          {account.kind !== "offline" ? (
-                            <button type="button" className="btn ghost" onClick={() => void forget(account)}>
-                              忘记
-                            </button>
-                          ) : null}
+                          <button type="button" className="btn ghost" onClick={() => void forget(account)}>
+                            忘记
+                          </button>
                           {isActive && account.kind === "offline" ? (
                             <>
                               <button type="button" className="btn ghost" onClick={() => void chooseSkin()}>
@@ -387,10 +392,15 @@ export default function AccountPage() {
                   </section>
                   <section className="account-add-section">
                     <h3 className="account-add-title">离线模式</h3>
-                    <p className="muted">离线账号使用「设置 → 启动设置」中的玩家名，不依赖网络。</p>
+                    <AppInput
+                      aria-label="离线用户名"
+                      placeholder="1–16 位英文字母、数字或下划线"
+                      value={offlinePlayer}
+                      onChange={(event) => setOfflinePlayer(event.target.value)}
+                    />
                     <div className="account-add-actions">
-                      <button type="button" className="btn ghost" disabled={microsoftBusy} onClick={() => void switchOffline(close)}>
-                        切换到离线账号
+                      <button type="button" className="btn ghost" disabled={microsoftBusy || offlineBusy || !offlinePlayer} onClick={() => void createOffline(close)}>
+                        新建离线账号
                       </button>
                     </div>
                   </section>

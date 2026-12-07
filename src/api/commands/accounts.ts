@@ -27,6 +27,8 @@ export const cancelLogin = (authSessionId: string) =>
 /** 按稳定 ID 切换当前账号。 */
 export const selectAccount = (accountId: string) => call<SavedInfo>("select_account", { accountId });
 
+export const addOfflineAccount = (player: string) => call<SavedInfo>("add_offline_account", { player });
+
 /** 按稳定 ID 移除本机保存的账号。 */
 export const forgetAccount = (accountId: string) => call<SavedInfo>("forget_account", { accountId });
 

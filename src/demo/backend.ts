@@ -106,7 +106,7 @@ const DEMO_METHODS = [
   "get_overview", "get_settings", "list_accounts", "list_instances", "list_all_instances",
   "list_instance_mods", "list_servers", "list_bookmarks", "list_tasks", "list_game_sessions",
   "get_community", "refresh_community", "read_avatar", "get_system_info", "kernel_manifest",
-  "select_instance", "select_account", "forget_account", "save_settings", "toggle_bookmark",
+  "select_instance", "select_account", "add_offline_account", "forget_account", "save_settings", "toggle_bookmark",
   "toggle_mod", "delete_mod", "launch_game", "launch_to_server", "stop_game", "task_action",
   "save_server", "delete_server", "ping_server", "start_login", "get_login_session",
   "select_login_profile", "cancel_login", "scan_java", "verify_key", "test_data_source",
@@ -194,10 +194,33 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
         { kind: "avatar", instanceId: null },
       ]) as T;
     }
+    case "add_offline_account": {
+      const player = text(args, "player");
+      if (player.length < 1 || player.length > 16 || /[^A-Za-z0-9_]/.test(player)) {
+        throw new DemoApiError("离线名称须为 1–16 位英文字母、数字或下划线。", "VALIDATION_ERROR");
+      }
+      if (state.accounts.some((item) => item.player === player)) {
+        throw new DemoApiError("已存在同名账号。", "CONFLICT");
+      }
+      const id = `offline:demo:${player}`;
+      state.accounts.push({ id, kind: "offline", player, status: "ready" });
+      return saved("离线账号已创建。", [{ kind: "accounts", instanceId: null }], [id]) as T;
+    }
     case "forget_account": {
       const accountId = text(args, "accountId");
+      if (!state.accounts.some((item) => item.id === accountId)) {
+        throw new DemoApiError("可移除的账号不存在。", "NOT_FOUND");
+      }
       state.accounts = state.accounts.filter((item) => item.id !== accountId);
-      return saved("已移除账号", [{ kind: "accounts", instanceId: null }]) as T;
+      if (state.overview.activeAccountId === accountId) {
+        state.overview = { ...state.overview, activeAccountId: null };
+        state.avatar = { ...state.avatar, account: "", player: "", label: "", image: "", fallback: true };
+      }
+      return saved("已移除账号", [
+        { kind: "accounts", instanceId: null },
+        { kind: "overview", instanceId: null },
+        { kind: "avatar", instanceId: null },
+      ], [accountId]) as T;
     }
     case "save_settings": {
       const patch = (args?.patch ?? {}) as Record<string, unknown>;

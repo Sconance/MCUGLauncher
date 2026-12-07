@@ -800,6 +800,7 @@ pub fn run() {
             commands::accounts::select_login_profile,
             commands::accounts::cancel_login,
             commands::accounts::select_account,
+            commands::accounts::add_offline_account,
             commands::accounts::forget_account,
             commands::accounts::set_offline_skin,
             // 设置与系统
