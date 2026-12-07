@@ -1,11 +1,12 @@
 # 后端任务进度
 
-更新日期为 2026-12-07。本次选择持久化基于 `tauri-feat/low-integrity-relaunch` 的 `9278cd1`。
+更新日期为 2026-12-07。本次微软登录基于 `tauri-feat/microsoft-login` 的 `849e526`。
 
 ## 已接通的桌面端功能
 
 | 功能 | 当前进度 |
 | --- | --- |
+| 微软账号与正版启动 | 设备码授权、Xbox 与 Minecraft 令牌交换、游戏权益检查、系统凭据库、账号重启恢复及以 `msa` 启动。真实微软账号、正版游戏进程与跨平台凭据库实机待验证。[实现与验证报告](2026-12-07-microsoft-login.md) |
 | 当前实例和账号 | 将选择 ID 原子写入配置，启动时校验存在性后恢复。删除当前账号、当前实例消失或所属根目录被移除时清除选择。[实现与验证报告](2026-12-07-persist-selection.md) |
 | 设置与实例目录 | 按平台初始化配置，持久保存多个游戏根目录。支持系统目录选择器、当前目录和全部登记目录的实例扫描、移除目录登记。移除登记只修改配置。 |
 | Windows 低完整性启动与路径选择 | Low 完整性启动时尝试经 Shell 重启一次，重启后仍为 Low 则在创建主窗口前询问。游戏目录、实例 Java、整合包导出位置和离线皮肤入口使用系统选择器。PowerToys Run 实机重启及弹窗交互待验证。[实现与验证报告](2026-12-06-low-integrity-and-path-pickers.md) |
@@ -19,8 +20,8 @@
 
 ## 待接通
 
-- 能力清单剩余 12 项未实现。[`save_launch_options` 接通报告](2026-12-02-launch-options.md)；本轮接通的 7 项见[服务器探测与系统命令报告](2026-12-06-server-ping-and-system-commands.md)。
-- **加载器与登录。** OptiFine、LiteLoader 等加载器的安装和启动，Minecraft 1.20.1 的旧版 NeoForge 安装与在线账号认证。
+- 内核能力清单剩余 8 项未实现。[`save_launch_options` 接通报告](2026-12-02-launch-options.md)；本轮接通的 7 项见[服务器探测与系统命令报告](2026-12-06-server-ping-and-system-commands.md)。
+- **加载器与登录。** OptiFine、LiteLoader 等加载器的安装和启动，Minecraft 1.20.1 的旧版 NeoForge 安装与 MUA 在线账号认证。
 - **实例与模组管理。** 实例卸载、克隆和导出仍待接通。实例内安装、读取与管理已实现。Windows 已编译验证（65 项测试通过），Linux 实机仍待验证。[实例模组管理报告](2026-11-29-instance-mod-management.md)
 - **维护功能。** 整合包页面入口、其他整合包格式、整合包可选文件选择、内容更新、存档备份与恢复，以及任务重启恢复。
 - 系统化的未实现接口清单见 [剩余工作与未实现接口清单](remaining-work.md)。

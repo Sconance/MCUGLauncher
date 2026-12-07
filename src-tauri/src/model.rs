@@ -184,6 +184,7 @@ mod tests {
             auth_session_id: "auth-1".into(),
             authorization_url: "https://example.invalid/login".into(),
             state: serde_json::json!("awaitingAuthorization"),
+            user_code: "ABCD".into(),
         };
         let value = serde_json::to_value(session).unwrap();
         assert_eq!(value["state"], "awaitingAuthorization");

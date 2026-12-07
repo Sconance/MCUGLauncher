@@ -1,21 +1,24 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import navAccount from "../assets/icons/nav/nav-account.svg";
 import navMicrosoft from "../assets/icons/nav/nav-microsoft.svg";
 import navMua from "../assets/icons/nav/nav-mua.svg";
 import navOffline from "../assets/icons/nav/nav-offline.svg";
 import * as accounts from "../api/commands/accounts";
 import { pickFile } from "../api/commands/pathPicker";
+import { openExternalUrl } from "../api/shellBridge";
 import { AppInput } from "../components/AppInput";
 import Modal from "../components/Modal";
 import SplitPage from "../components/SplitPage";
 import type { NavItem } from "../components/SectionNav";
 import { useToast } from "../shell/toast";
 import { useLauncher } from "../state/launcher";
-import type { AccountInfo } from "../types/launcher";
+import type { AccountInfo, LoginSessionInfo } from "../types/launcher";
 import "./AccountPage.css";
 
 type AccountSource = "all" | "microsoft" | "offline" | "mua";
 type AccountView = "grid" | "list";
+type MicrosoftAttempt = { sessionId?: string };
+type DeviceCode = Extract<LoginSessionInfo, { state: "awaitingAuthorization" }>;
 
 const SOURCES: { key: AccountSource; label: string; icon: string }[] = [
   { key: "all", label: "全部来源", icon: navAccount },
@@ -56,6 +59,16 @@ export default function AccountPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [muaAccount, setMuaAccount] = useState("");
   const [muaPassword, setMuaPassword] = useState("");
+  const [deviceCode, setDeviceCode] = useState<DeviceCode | null>(null);
+  const [microsoftBusy, setMicrosoftBusy] = useState(false);
+  const attempt = useRef<MicrosoftAttempt | null>(null);
+
+  useEffect(() => () => {
+    const sessionId = attempt.current?.sessionId;
+    attempt.current = null;
+    if (sessionId) void accounts.cancelLogin(sessionId).catch(() => {});
+  }, []);
+
 
   if (!overview || !accountList) {
     return (
@@ -96,15 +109,79 @@ export default function AccountPage() {
     }
   };
 
+  const closeAdd = () => {
+    const sessionId = attempt.current?.sessionId;
+    attempt.current = null;
+    setAddOpen(false);
+    setDeviceCode(null);
+    setMicrosoftBusy(false);
+    if (sessionId) {
+      void accounts.cancelLogin(sessionId).then(async (session) => {
+        if (session.state === "cancelled") notify("微软登录已取消。");
+        if (session.state === "succeeded") await refreshState();
+      }).catch((error: unknown) => notify(errorText(error)));
+    }
+  };
+
   const loginMicrosoft = async (close: () => void) => {
-    setModalStatus("正在打开微软登录页…");
+    if (attempt.current) return;
+    const current: MicrosoftAttempt = {};
+    attempt.current = current;
+    setMicrosoftBusy(true);
+    setModalStatus("正在向微软申请设备码…");
     try {
-      await accounts.startLogin("microsoft");
-      notify("登录会话已创建。");
-      setSource("microsoft");
-      close();
+      let session = await accounts.startLogin("microsoft");
+      const sessionId = session.authSessionId;
+      if (attempt.current !== current) {
+        await accounts.cancelLogin(sessionId);
+        return;
+      }
+      current.sessionId = sessionId;
+      if (session.state === "awaitingAuthorization") {
+        setDeviceCode(session);
+        setModalStatus("正在等待浏览器授权…");
+      }
+      while (session.state === "awaitingAuthorization" || session.state === "awaitingProfile") {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
+        if (attempt.current !== current) return;
+        session = await accounts.getLoginSession(sessionId);
+        if (attempt.current !== current) return;
+      }
+
+      current.sessionId = undefined;
+      setDeviceCode(null);
+      switch (session.state) {
+        case "succeeded":
+          try {
+            await accounts.selectAccount(session.accountId);
+          } finally {
+            await Promise.all([refreshState(), refreshAvatar()]);
+          }
+          if (attempt.current !== current) return;
+          setSource("microsoft");
+          notify("微软账号已添加并选中。");
+          close();
+          break;
+        case "failed":
+          setModalStatus(session.error.message);
+          break;
+        case "cancelled":
+          setModalStatus("微软登录已取消。");
+          break;
+        case "expired":
+          setModalStatus("微软设备码已过期，请重新登录。");
+          break;
+      }
     } catch (error) {
+      if (attempt.current !== current) return;
+      if (current.sessionId) void accounts.cancelLogin(current.sessionId).catch(() => {});
+      setDeviceCode(null);
       setModalStatus(errorText(error));
+    } finally {
+      if (attempt.current === current) {
+        attempt.current = null;
+        setMicrosoftBusy(false);
+      }
     }
   };
 
@@ -265,9 +342,9 @@ export default function AccountPage() {
 
       {addOpen ? (
         <Modal
-          title="添加账号"
+          title={deviceCode ? "微软设备码登录" : "添加账号"}
           width={480}
-          onClose={() => setAddOpen(false)}
+          onClose={closeAdd}
           footer={(close) => (
             <button type="button" className="btn ghost" onClick={() => close()}>
               关闭
@@ -276,44 +353,69 @@ export default function AccountPage() {
         >
           {(close) => (
             <div className="account-add-form">
-              <section className="account-add-section">
-                <h3 className="account-add-title">微软账户</h3>
-                <p className="muted">在浏览器中完成微软登录，返回后账号会出现在列表中。</p>
-                <div className="account-add-actions">
-                  <button type="button" className="btn primary" onClick={() => void loginMicrosoft(close)}>
-                    登录微软账号
-                  </button>
-                </div>
-              </section>
-              <section className="account-add-section">
-                <h3 className="account-add-title">离线模式</h3>
-                <p className="muted">离线账号使用「设置 → 启动设置」中的玩家名，不依赖网络。</p>
-                <div className="account-add-actions">
-                  <button type="button" className="btn ghost" onClick={() => void switchOffline(close)}>
-                    切换到离线账号
-                  </button>
-                </div>
-              </section>
-              <section className="account-add-section">
-                <h3 className="account-add-title">MUA 账户</h3>
-                <p className="muted">使用外置登录账号；存在多个角色时会显示角色选择。</p>
-                <AppInput
-                  placeholder="MUA 账号"
-                  value={muaAccount}
-                  onChange={(event) => setMuaAccount(event.target.value)}
-                />
-                <AppInput
-                  type="password"
-                  placeholder="密码"
-                  value={muaPassword}
-                  onChange={(event) => setMuaPassword(event.target.value)}
-                />
-                <div className="account-add-actions">
-                  <button type="button" className="btn primary" onClick={() => void loginMua(close)}>
-                    登录 MUA
-                  </button>
-                </div>
-              </section>
+              {deviceCode ? (
+                <section className="account-add-section">
+                  <p className="muted">在浏览器中输入设备码并完成授权，然后返回启动器。</p>
+                  <p><strong><code>{deviceCode.userCode}</code></strong></p>
+                  <div className="account-add-actions">
+                    <button type="button" className="btn ghost" onClick={() => {
+                      void Promise.resolve().then(() => navigator.clipboard.writeText(deviceCode.userCode))
+                        .then(() => notify("设备码已复制。"))
+                        .catch(() => notify("无法复制设备码，请手动选择并复制。"));
+                    }}>
+                      复制设备码
+                    </button>
+                    <button type="button" className="btn primary" onClick={() => {
+                      void openExternalUrl(deviceCode.authorizationUrl)
+                        .then((opened) => { if (!opened) notify("无法打开微软登录页。"); })
+                        .catch((error: unknown) => notify(errorText(error)));
+                    }}>
+                      打开浏览器
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  <section className="account-add-section">
+                    <h3 className="account-add-title">微软账户</h3>
+                    <p className="muted">在浏览器中完成微软登录，返回后账号会出现在列表中。</p>
+                    <div className="account-add-actions">
+                      <button type="button" className="btn primary" disabled={microsoftBusy} onClick={() => void loginMicrosoft(close)}>
+                        登录微软账号
+                      </button>
+                    </div>
+                  </section>
+                  <section className="account-add-section">
+                    <h3 className="account-add-title">离线模式</h3>
+                    <p className="muted">离线账号使用「设置 → 启动设置」中的玩家名，不依赖网络。</p>
+                    <div className="account-add-actions">
+                      <button type="button" className="btn ghost" disabled={microsoftBusy} onClick={() => void switchOffline(close)}>
+                        切换到离线账号
+                      </button>
+                    </div>
+                  </section>
+                  <section className="account-add-section">
+                    <h3 className="account-add-title">MUA 账户</h3>
+                    <p className="muted">使用外置登录账号；存在多个角色时会显示角色选择。</p>
+                    <AppInput
+                      placeholder="MUA 账号"
+                      value={muaAccount}
+                      onChange={(event) => setMuaAccount(event.target.value)}
+                    />
+                    <AppInput
+                      type="password"
+                      placeholder="密码"
+                      value={muaPassword}
+                      onChange={(event) => setMuaPassword(event.target.value)}
+                    />
+                    <div className="account-add-actions">
+                      <button type="button" className="btn primary" disabled={microsoftBusy} onClick={() => void loginMua(close)}>
+                        登录 MUA
+                      </button>
+                    </div>
+                  </section>
+                </>
+              )}
               {modalStatus ? <p className="status">{modalStatus}</p> : null}
             </div>
           )}

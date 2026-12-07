@@ -14,6 +14,7 @@ const PHASE_MAP: Record<string, { detail: string; progress: number }> = {
   queued: { detail: "排队等待启动…", progress: 16 },
   resolvingVersion: { detail: "正在解析版本配置…", progress: 32 },
   selectingJava: { detail: "正在检测 Java 运行时…", progress: 50 },
+  authenticating: { detail: "正在验证微软账号…", progress: 60 },
   preparingFiles: { detail: "正在校验资源与原生库…", progress: 74 },
   cancelling: { detail: "正在取消启动…", progress: 0 },
   cancelled: { detail: "已取消启动", progress: 0 },

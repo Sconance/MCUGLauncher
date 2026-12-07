@@ -13,6 +13,7 @@ export type LoginSessionInfo =
       state: "awaitingAuthorization";
       authSessionId: string;
       authorizationUrl: string;
+      userCode: string;
     }
   | {
       state: "awaitingProfile";

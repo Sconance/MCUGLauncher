@@ -904,7 +904,7 @@ fn extract_natives(path: &Path, destination: &Path) -> io::Result<()> {
 }
 
 /// 从游戏输出日志末尾提取最关键的崩溃原因，便于在 toast 中直接展示。
-pub(crate) fn diagnose_crash_log(path: &Path) -> Option<String> {
+pub(crate) fn diagnose_crash_log(path: &Path, access_token: Option<&str>) -> Option<String> {
     const MAX_READ_BYTES: u64 = 128 * 1024;
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok().map(|meta| meta.len()).unwrap_or(0);
@@ -914,7 +914,16 @@ pub(crate) fn diagnose_crash_log(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     file.take(MAX_READ_BYTES).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
-    diagnose_crash_text(&text)
+    let text = if len > MAX_READ_BYTES && access_token.is_some() {
+        // The first line can begin in the middle of a token after tail truncation.
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        &text
+    };
+    match access_token {
+        Some(token) => diagnose_crash_text(&text.replace(token, "[redacted]")),
+        None => diagnose_crash_text(text),
+    }
 }
 
 fn diagnose_crash_text(text: &str) -> Option<String> {

@@ -7,6 +7,10 @@ use std::{
 
 use crate::{
     commands::{mod_download::ModDownloadState, modrinth_pack::PackPlan},
+    core::microsoft::{
+        self, Session,
+        store::{self, AccountRecord, AccountsWrite, CredentialStore},
+    },
     core::{avatar::AvatarCache, java_runtime::JavaCache, mod_sources::mcmod::CatalogCache},
     demo::{Data, StateResource},
     launcher_config::LauncherConfig,
@@ -22,6 +26,8 @@ pub struct Backend {
     pub(crate) mod_downloads: Mutex<ModDownloadState>,
     pub(crate) mod_catalog: tauri::async_runtime::Mutex<CatalogCache>,
     pub(crate) pack_plans: Mutex<HashMap<String, PackPlan>>,
+    pub(crate) login_sessions: Mutex<HashMap<String, Arc<Session>>>,
+    pub(crate) credentials: CredentialStore,
     config_dir: PathBuf,
 }
 
@@ -34,6 +40,14 @@ impl Backend {
         let mut data = Data::demo();
         data.tasks.clear();
         data.games.clear();
+        data.state
+            .accounts
+            .retain(|account| account.kind == "offline");
+        data.state.accounts.extend(
+            store::load_accounts(&config_dir)?
+                .iter()
+                .map(AccountRecord::info),
+        );
         let catalog = local_instances::scan(Path::new(config.root())).unwrap_or_else(|error| {
             eprintln!("[mcugl] 无法读取游戏目录 {}：{error}", config.root());
             local_instances::empty_catalog()
@@ -74,6 +88,8 @@ impl Backend {
             mod_downloads: Mutex::default(),
             mod_catalog: tauri::async_runtime::Mutex::default(),
             pack_plans: Mutex::default(),
+            login_sessions: Mutex::default(),
+            credentials: CredentialStore::new(&config_dir),
             config_dir,
         })
     }
@@ -165,24 +181,86 @@ impl Backend {
         Ok(())
     }
 
+    // Called under the credential lock for this account.
+    pub(crate) fn save_microsoft_account(
+        &self,
+        login: microsoft::Login,
+    ) -> Result<String, ApiError> {
+        let id = login.account.id.clone();
+        let mut data = self.data.lock().unwrap();
+        let mut records = self.microsoft_accounts()?;
+        let existing = records.iter().position(|record| record.id == id);
+        if let Some(index) = existing {
+            records[index] = login.account.clone();
+        } else {
+            records.push(login.account.clone());
+        }
+        let staged = AccountsWrite::stage(&self.config_dir, &records)
+            .map_err(|error| ApiError::from(&error))?;
+        let saved = login
+            .save_credentials(&self.credentials)
+            .and_then(|()| staged.commit(&self.config_dir));
+        if let Err(error) = saved {
+            if existing.is_none() {
+                let _ = self.credentials.delete(&id);
+            }
+            return Err((&error).into());
+        }
+        let info = login.account.info();
+        if let Some(account) = data
+            .state
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == id)
+        {
+            *account = info;
+        } else {
+            data.state.accounts.push(info);
+        }
+        data.touch(StateResource::Accounts);
+        Ok(id)
+    }
+
+    fn microsoft_accounts(&self) -> Result<Vec<AccountRecord>, ApiError> {
+        store::load_accounts(&self.config_dir)
+            .map_err(|_| (&microsoft::Error::storage("无法读取微软账号列表。")).into())
+    }
+
+    // Called under the credential lock for this account.
     pub(crate) fn forget_account(&self, data: &mut Data, account_id: &str) -> Result<(), ApiError> {
-        if !data
+        let account = data
             .state
             .accounts
             .iter()
-            .any(|account| account.id == account_id && account.kind != "offline")
-        {
-            return Err(ApiError {
+            .find(|account| account.id == account_id && account.kind != "offline")
+            .ok_or_else(|| ApiError {
                 code: "NOT_FOUND".into(),
                 message: "可移除的账号不存在。".into(),
                 retryable: false,
                 field_errors: Default::default(),
-            });
+            })?;
+        let microsoft = account.kind == "microsoft";
+        let is_active = data.state.active_account_id.as_deref() == Some(account_id);
+        if microsoft {
+            let mut records = self.microsoft_accounts()?;
+            records.retain(|record| record.id != account_id);
+            let staged = AccountsWrite::stage(&self.config_dir, &records)
+                .map_err(|error| ApiError::from(&error))?;
+            self.credentials
+                .forget(account_id, || staged.commit(&self.config_dir))
+                .map_err(|error| ApiError::from(&error))?;
         }
-        if data.state.active_account_id.as_deref() == Some(account_id) {
+        if is_active {
             let mut config = data.state.config.clone();
             config.active_account_id = None;
-            self.write_config(data, config)?;
+            if let Err(error) = self.write_config(data, config) {
+                if !microsoft {
+                    return Err(error);
+                }
+                // The account is already gone. Startup will discard the stale selection.
+                eprintln!("[mcugl] {}", error.message);
+                data.state.config.active_account_id = None;
+            }
             data.state.active_account_id = None;
         }
         data.state
@@ -352,8 +430,14 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let directory = temp.path().join("config");
         let backend = Backend::open(directory.clone(), || Ok(temp.path().join("game"))).unwrap();
-        let account_id = "account-demo-microsoft";
+        let account_id = "test-mua";
         let mut data = backend.data.lock().unwrap();
+        data.state.accounts.push(crate::model::AccountInfo {
+            id: account_id.into(),
+            kind: "mua".into(),
+            player: "Test".into(),
+            status: "ready".into(),
+        });
         assert_eq!(
             backend
                 .select_account(&mut data, "missing")
@@ -383,6 +467,47 @@ mod tests {
 
         let backend = Backend::open(directory, || panic!("existing config")).unwrap();
         assert_eq!(backend.data.lock().unwrap().state.active_account_id, None);
+    }
+
+    #[test]
+    fn microsoft_account_and_saved_selection_are_restored() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("config");
+        let backend = Backend::open(directory.clone(), || Ok(temp.path().join("game"))).unwrap();
+        let uuid = "a".repeat(32);
+        let id = format!("microsoft:{uuid}");
+        let record = AccountRecord {
+            id: id.clone(),
+            kind: "microsoft".into(),
+            player: "Player".into(),
+            uuid,
+        };
+        AccountsWrite::stage(&directory, &[record])
+            .unwrap()
+            .commit(&directory)
+            .unwrap();
+        let mut config = backend.data.lock().unwrap().state.config.clone();
+        config.active_account_id = Some(id.clone());
+        config.save(&directory).unwrap();
+        drop(backend);
+
+        let backend = Backend::open(directory, || panic!("existing config")).unwrap();
+        let data = backend.data.lock().unwrap();
+        assert_eq!(data.state.active_account_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            data.state
+                .accounts
+                .iter()
+                .filter(|account| account.kind == "microsoft")
+                .count(),
+            1
+        );
+        assert!(
+            data.state
+                .accounts
+                .iter()
+                .any(|account| account.id == id && account.player == "Player")
+        );
     }
 
     #[test]
