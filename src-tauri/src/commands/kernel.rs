@@ -16,7 +16,6 @@ use crate::{
 
 /// 与 `lib.rs` 中 `generate_handler!` 注册的命令一一对应（snake_case）。
 pub const METHODS: &[&str] = &[
-    // 状态
     "get_overview",
     "get_settings",
     "list_accounts",
@@ -26,24 +25,22 @@ pub const METHODS: &[&str] = &[
     "list_servers",
     "list_bookmarks",
     "select_instance",
-    // 启动
     "launch_game",
     "launch_to_server",
-    // 服务器
     "save_server",
     "delete_server",
     "ping_server",
-    // 账号
     "read_avatar",
+    "read_cape",
+    "export_skin",
     "start_login",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
-    "select_account",
     "add_offline_account",
+    "select_account",
     "forget_account",
     "set_offline_skin",
-    // 设置与系统
     "save_settings",
     "remove_game_root",
     "scan_java",
@@ -58,16 +55,13 @@ pub const METHODS: &[&str] = &[
     "pick_file",
     "pick_folder",
     "pick_save",
-    // 存档
     "list_save_backups",
     "backup_saves",
     "restore_save",
-    // 任务与游戏
     "list_tasks",
     "task_action",
     "list_game_sessions",
     "stop_game",
-    // 内容与版本
     "search_content",
     "get_content_detail",
     "list_content_versions",
@@ -80,7 +74,6 @@ pub const METHODS: &[&str] = &[
     "install_loader",
     "preview_pack",
     "confirm_pack",
-    // 实例维护
     "preview_uninstall",
     "apply_uninstall",
     "clone_instance",
@@ -92,7 +85,6 @@ pub const METHODS: &[&str] = &[
     "delete_mod",
     "read_launch_options",
     "save_launch_options",
-    // 社区
     "get_community",
     "refresh_community",
     "save_recommendations",
@@ -239,7 +231,12 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 70);
+        assert_eq!(METHODS.len(), 72);
+        assert!(
+            METHODS.windows(4).any(
+                |methods| methods == ["read_avatar", "read_cape", "export_skin", "start_login"]
+            )
+        );
         // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
         // 数据源测试、窗口重置、目录打开与密钥校验。
         assert_eq!(DEMO_UNSUPPORTED.len(), 8);

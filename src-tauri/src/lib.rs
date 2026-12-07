@@ -795,12 +795,14 @@ pub fn run() {
             commands::servers::ping_server,
             // 账号
             commands::accounts::read_avatar,
+            commands::accounts::read_cape,
+            commands::accounts::export_skin,
             commands::accounts::start_login,
             commands::accounts::get_login_session,
             commands::accounts::select_login_profile,
             commands::accounts::cancel_login,
-            commands::accounts::select_account,
             commands::accounts::add_offline_account,
+            commands::accounts::select_account,
             commands::accounts::forget_account,
             commands::accounts::set_offline_skin,
             // 设置与系统

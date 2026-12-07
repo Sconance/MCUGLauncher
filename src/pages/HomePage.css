@@ -139,10 +139,10 @@
 
 .player-card-avatar {
   flex: none;
-  width: 34px;
-  height: 34px;
-  background: var(--app-side);
-  image-rendering: pixelated;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 16%));
 }
 
 .player-card-text {
@@ -274,10 +274,10 @@
 
 .player-picker-avatar {
   flex: none;
-  width: 26px;
-  height: 26px;
-  background: var(--app-side);
-  image-rendering: pixelated;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 14%));
 }
 
 .player-picker-text {

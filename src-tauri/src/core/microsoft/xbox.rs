@@ -50,6 +50,25 @@ struct Entitlements {
 pub(super) struct Profile {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    capes: Vec<Cape>,
+}
+
+#[derive(Deserialize)]
+struct Cape {
+    state: String,
+    url: String,
+}
+
+impl Profile {
+    pub(super) fn active_cape(self) -> Option<String> {
+        self.capes.into_iter().find_map(|cape| {
+            (cape.state == "ACTIVE"
+                && reqwest::Url::parse(&cape.url)
+                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https")))
+            .then_some(cape.url)
+        })
+    }
 }
 
 fn xsts_error(code: u64) -> Error {
@@ -138,11 +157,11 @@ pub(super) fn exchange(
     Ok(token)
 }
 
-pub(super) fn profile(client: &Client, token: &MinecraftToken) -> Result<Profile, Error> {
+pub(super) fn profile(client: &Client, access_token: &str) -> Result<Profile, Error> {
     let response = send(
         client
             .get(format!("{MINECRAFT}/minecraft/profile"))
-            .bearer_auth(&token.access_token),
+            .bearer_auth(access_token),
     )?;
     if response.status() == StatusCode::NOT_FOUND {
         return Err(Error::auth(

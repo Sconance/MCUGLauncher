@@ -9,17 +9,70 @@ use super::{EVENT_AVATAR, emit, generated_id};
 use crate::{
     core::avatar::{self, SkinSaveError},
     core::microsoft::{self, Session},
+    core::skin_export,
     demo::StateResource,
     model::{ApiError, AvatarInfo, LoginSessionInfo, ResourceKeyInfo, SavedInfo},
     state::Backend,
 };
 
-/// 读取当前账号头像。
+/// 读取当前或指定账号头像。
 ///
-/// 磁盘读取与 base64 编码均在 `backend.data` 锁外执行并走进程内缓存。
+/// 磁盘读取、微软正版皮肤拉取与 base64 编码均在后台线程与 `backend.data` 锁外执行并走缓存；
+/// `refresh = Some(true)` 时强制绕过缓存重新从 Mojang 拉取。
 #[tauri::command]
-pub fn read_avatar(backend: State<'_, Backend>) -> AvatarInfo {
-    backend.resolve_current_avatar()
+pub async fn read_avatar(
+    app: AppHandle,
+    account_id: Option<String>,
+    refresh: Option<bool>,
+) -> AvatarInfo {
+    let handle = app.clone();
+    let force_refresh = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<Backend>()
+            .resolve_avatar(account_id.as_deref(), force_refresh)
+    })
+    .await
+    .unwrap_or_else(|_| avatar::fallback_avatar("", "offline"))
+}
+
+/// 查询指定账号或当前账号的披风。
+#[tauri::command]
+pub async fn read_cape(
+    app: AppHandle,
+    account_id: Option<String>,
+    refresh: Option<bool>,
+) -> Result<Option<String>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Backend>()
+            .resolve_cape(account_id.as_deref(), refresh.unwrap_or(false))
+    })
+    .await
+    .map_err(|_| internal_error("读取披风的后台任务意外结束。"))?
+}
+
+/// 将 PNG 皮肤导出到用户指定的文件。
+#[tauri::command]
+pub fn export_skin(
+    backend: State<'_, Backend>,
+    path: std::path::PathBuf,
+    data_url: String,
+) -> Result<String, ApiError> {
+    skin_export::export(&path, &data_url, backend.config_dir()).map_err(|error| match error {
+        skin_export::Error::Data(message) => {
+            ApiError::validation("皮肤数据无效。", "dataUrl", message)
+        }
+        skin_export::Error::Path(message) => {
+            ApiError::validation("导出路径无效。", "path", message)
+        }
+        skin_export::Error::Io(error) => ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法导出皮肤：{error}"),
+            retryable: true,
+            field_errors: Default::default(),
+        },
+    })?;
+    Ok("皮肤已导出。".into())
 }
 
 /// 创建设备码会话并启动后台授权轮询。
@@ -82,8 +135,11 @@ pub fn select_account(
         let mut data = backend.data.lock().unwrap();
         backend.select_account(&mut data, &account_id)?;
     }
-    let avatar = backend.resolve_current_avatar();
-    emit(&app, EVENT_AVATAR, avatar);
+    let avatar_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
+        emit(&avatar_app, EVENT_AVATAR, avatar);
+    });
     Ok(SavedInfo::changed(
         "当前账号已切换。",
         vec![
@@ -129,8 +185,11 @@ pub fn forget_account(
         let mut data = backend.data.lock().unwrap();
         backend.forget_account(&mut data, &account_id)
     })?;
-    let avatar = backend.resolve_current_avatar();
-    emit(&app, EVENT_AVATAR, avatar);
+    let avatar_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
+        emit(&avatar_app, EVENT_AVATAR, avatar);
+    });
     Ok(SavedInfo::changed(
         "账号已从本机移除。",
         vec![

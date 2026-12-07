@@ -105,8 +105,9 @@ const unsupported = (command: string) =>
 const DEMO_METHODS = [
   "get_overview", "get_settings", "list_accounts", "list_instances", "list_all_instances",
   "list_instance_mods", "list_servers", "list_bookmarks", "list_tasks", "list_game_sessions",
-  "get_community", "refresh_community", "read_avatar", "get_system_info", "kernel_manifest",
-  "select_instance", "select_account", "add_offline_account", "forget_account", "save_settings", "toggle_bookmark",
+  "get_community", "refresh_community", "read_avatar", "read_cape", "export_skin",
+  "get_system_info", "kernel_manifest", "select_instance", "add_offline_account",
+  "select_account", "forget_account", "save_settings", "toggle_bookmark",
   "toggle_mod", "delete_mod", "launch_game", "launch_to_server", "stop_game", "task_action",
   "save_server", "delete_server", "ping_server", "start_login", "get_login_session",
   "select_login_profile", "cancel_login", "scan_java", "verify_key", "test_data_source",
@@ -149,6 +150,10 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       return snapshot(state.community) as T;
     case "read_avatar":
       return { ...state.avatar } as T;
+    case "read_cape":
+      return null as T;
+    case "export_skin":
+      return "演示模式：已模拟保存皮肤到本地。" as T;
     case "get_system_info": {
       const info: SystemInfo = {
         app: "0.22.3 (demo)",

@@ -62,6 +62,7 @@ pub struct Data {
     pub epoch: String,
     pub revisions: ResourceRevisions,
     pub state: BackendState,
+    pub(crate) capes: HashMap<String, Option<String>>,
     pub tasks: Vec<TaskInfo>,
     pub games: Vec<GameSessionInfo>,
     pub community: CommunityData,
@@ -81,6 +82,7 @@ impl Data {
                 .unwrap_or_else(|_| "epoch-demo".into()),
             revisions: ResourceRevisions::default(),
             state: demo_state(),
+            capes: HashMap::new(),
             tasks: demo_tasks(),
             games: vec![GameSessionInfo {
                 session_id: "session-demo-running".into(),

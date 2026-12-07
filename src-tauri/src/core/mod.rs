@@ -18,6 +18,7 @@ pub(crate) mod modrinth_pack;
 pub mod neoforge;
 pub(crate) mod paths;
 pub mod server_ping;
+pub(crate) mod skin_export;
 pub mod vanilla_download;
 pub mod vanilla_install;
 pub mod wiki_themes;
