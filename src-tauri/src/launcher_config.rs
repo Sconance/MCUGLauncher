@@ -17,6 +17,13 @@ fn default_escape_shortcut() -> String {
     DEFAULT_ESCAPE_SHORTCUT.into()
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OfflineAccountConfig {
+    pub id: String,
+    pub player: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LauncherConfig {
@@ -57,6 +64,12 @@ pub(crate) struct LauncherConfig {
     /// 只影响离线账号：正版与 MUA 的皮肤来自认证站，不能在这里覆盖。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_skin: Option<String>,
+    /// 用户是否主动删除了内置离线账号；在「添加账号 → 离线模式」重新启用时清零。
+    #[serde(default)]
+    pub offline_account_hidden: bool,
+    /// 用户通过「添加账号 → 离线模式」手动创建的离线账号列表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offline_accounts: Vec<OfflineAccountConfig>,
 }
 
 impl Default for LauncherConfig {
@@ -81,6 +94,8 @@ impl Default for LauncherConfig {
             community_key: None,
             admin_key: None,
             offline_skin: None,
+            offline_account_hidden: false,
+            offline_accounts: Vec::new(),
         }
     }
 }

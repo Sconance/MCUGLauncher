@@ -95,6 +95,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
 
   const resetForEpoch = useCallback((epoch: string) => {
     if (epochRef.current === epoch) return;
+    const hadPreviousEpoch = epochRef.current.length > 0;
     epochRef.current = epoch;
     resourceVersions.current = {};
     setResourceStatus({});
@@ -108,7 +109,11 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     setTasks([]);
     setGames([]);
     setCommunity(null);
-    setAvatar(null);
+    // 首次初始化时 refreshAvatar 与 refreshState 并行执行，不能把刚回来的头像清空；
+    // 仅在后端重启切换新 epoch 时才重置头像。
+    if (hadPreviousEpoch) {
+      setAvatar(null);
+    }
     setStateEpoch(epoch);
   }, []);
 
@@ -312,6 +317,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", synchronize);
     };
   }, [refreshState, refreshTasks, refreshGames, refreshCommunity, refreshAvatar]);
+
+  const activeAccountId = overview?.activeAccountId ?? null;
+  useEffect(() => {
+    if (!backendAvailable() || !activeAccountId) return;
+    void refreshAvatar();
+  }, [activeAccountId, stateEpoch, refreshAvatar]);
 
   const value: LauncherStore = {
     overview,

@@ -4,7 +4,9 @@ import settingsIcon from "../assets/icons/capsule/SettingsIcon.svg";
 import SwitchPlayerIcon from "../assets/icons/app/SwitchPlayerIcon.svg";
 import closeIcon from "../assets/icons/ui/close.svg";
 import stopIcon from "../assets/icons/ui/stop.svg";
+import SkinAvatar from "../components/SkinAvatar";
 import SvgIcon from "../components/SvgIcon";
+import { selectAccount } from "../api/commands/accounts";
 import { stopGame } from "../api/commands/games";
 import { launchGame } from "../api/commands/launch";
 import { taskAction } from "../api/commands/tasks";
@@ -21,6 +23,12 @@ import {
   isPendingGameStatus,
   type LaunchToastOutcome,
 } from "./home/launchFeedback";
+import {
+  getAllCachedAccountAvatars,
+  loadAccountAvatar,
+  setCachedAccountAvatar,
+} from "../utils/accountAvatarCache";
+import type { AvatarInfo } from "../types/launcher";
 import "./HomePage.css";
 
 /** 启动或停止期间的高频轮询间隔（ms） */
@@ -60,14 +68,20 @@ export default function HomePage() {
     avatar,
     tasks,
     games,
+    refreshState,
+    refreshAvatar,
     refreshTasks,
     refreshGames,
   } = useLauncher();
   const homeAlignment = useHomeAlignment();
   const [bumping, setBumping] = useState(false);
+  const [accountAvatars, setAccountAvatars] = useState<Record<string, AvatarInfo>>(
+    () => getAllCachedAccountAvatars(),
+  );
   const [ripples, setRipples] = useState<{ id: number; x: number; y: number; scale: number }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const switchingPlayerRef = useRef(false);
   /** 当前正在主页跟踪的启动会话：与后端 tasks / games 实时同步 */
   const [tracked, setTracked] = useState<TrackedLaunch | null>(null);
   /** 正在主页请求关闭的运行中会话 ID */
@@ -280,6 +294,40 @@ export default function HomePage() {
     return () => window.clearInterval(timer);
   }, [needsFastPoll, refreshTasks, refreshGames]);
 
+  useEffect(() => {
+    if (!overview || !accounts || !avatar) return;
+    const active = accounts.find((account) => account.id === overview.activeAccountId);
+    if (!active) return;
+    if (avatar.account !== active.kind || avatar.player !== active.player) return;
+    setCachedAccountAvatar(active.id, avatar);
+    setAccountAvatars((previous) =>
+      previous[active.id]?.image === avatar.image && previous[active.id]?.fallback === avatar.fallback
+        ? previous
+        : { ...previous, [active.id]: avatar },
+    );
+  }, [overview, accounts, avatar]);
+
+  useEffect(() => {
+    if (!accounts || accounts.length === 0) return;
+    let cancelled = false;
+    for (const account of accounts) {
+      void loadAccountAvatar(account.id)
+        .then((info) => {
+          if (!cancelled) {
+            setAccountAvatars((previous) =>
+              previous[account.id]?.image === info.image && previous[account.id]?.fallback === info.fallback
+                ? previous
+                : { ...previous, [account.id]: info },
+            );
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [accounts]);
+
   const openPlayerPicker = () => {
     setPlayerPickerClosing(false);
     setPlayerPickerOpen(true);
@@ -299,23 +347,32 @@ export default function HomePage() {
 
   const centered = homeAlignment === "center";
 
-  // 账号列表来自 list_accounts；头像只对当前账号可用
+  const activeSkinImage = avatar && !avatar.fallback ? avatar.image : "";
   const players: PlayerInfo[] =
     accounts.length > 0
-      ? accounts.map((account) => ({
-          id: account.id,
-          name: account.player.length > 0 ? account.player : "未登录",
-          playerType: account.kind,
-          authServer: "",
-          avatar: account.id === overview.activeAccountId ? avatar?.image ?? "" : "",
-        }))
+      ? accounts.map((account) => {
+          const cached = accountAvatars[account.id];
+          const skinImage =
+            cached && !cached.fallback
+              ? cached.image
+              : account.id === overview.activeAccountId
+                ? activeSkinImage
+                : "";
+          return {
+            id: account.id,
+            name: account.player.length > 0 ? account.player : "未登录",
+            playerType: account.kind,
+            authServer: "",
+            avatar: skinImage,
+          };
+        })
       : [
           {
             id: "current",
             name: "未登录",
             playerType: "offline",
             authServer: "",
-            avatar: avatar?.image ?? "",
+            avatar: activeSkinImage,
           },
         ];
   const selectedPlayer = players.find((item) => item.id === overview.activeAccountId) ?? players[0];
@@ -450,21 +507,36 @@ export default function HomePage() {
     }
   };
 
-  /** 角色切换目前由「账号」页完成，这里只做跳转。 */
-  const choosePlayer = (id: string) => {
+  /** 在启动页直接切换当前角色并刷新账号状态与皮肤头像。 */
+  const choosePlayer = async (id: string) => {
     closePlayerPicker();
-    if (id === selectedPlayer.id) return;
-    notify("在「账号」页切换登录的角色。");
-    openAccount();
+    if (id === "current") {
+      openAccount();
+      return;
+    }
+    if (id === selectedPlayer.id || switchingPlayerRef.current) return;
+    const target = players.find((item) => item.id === id);
+    switchingPlayerRef.current = true;
+    try {
+      const result = await selectAccount(id);
+      await Promise.all([refreshState(), refreshAvatar()]);
+      notify(target?.name ? `已切换到 ${target.name}` : result.message);
+    } catch (error) {
+      notify(extractErrorMessage(error) || "切换角色失败。");
+    } finally {
+      switchingPlayerRef.current = false;
+    }
   };
 
   // 角色卡：头像 + 名称 + 账号类型，右上角切换角色
   const playerCard = (
     <div className="player-card" key="player-card">
       <div className="player-card-main">
-        {selectedPlayer.avatar.length > 0 ? (
-          <img className="player-card-avatar" src={selectedPlayer.avatar} alt="" />
-        ) : null}
+        <SkinAvatar
+          className="player-card-avatar"
+          skin={selectedPlayer.avatar}
+          seed={selectedPlayer.id || selectedPlayer.name}
+        />
         <div className="player-card-text">
           <span className="player-card-name">{selectedPlayer.name}</span>
           <span className="muted player-card-type">{playerTypeText(selectedPlayer)}</span>
@@ -496,12 +568,14 @@ export default function HomePage() {
                 role="option"
                 aria-selected={player.id === selectedPlayer.id}
                 className={`player-picker-item ${player.id === selectedPlayer.id ? "selected" : ""}`}
-                onClick={() => choosePlayer(player.id)}
+                onClick={() => void choosePlayer(player.id)}
               >
                 <span className="player-picker-radio" />
-                {player.avatar.length > 0 ? (
-                  <img className="player-picker-avatar" src={player.avatar} alt="" />
-                ) : null}
+                <SkinAvatar
+                  className="player-picker-avatar"
+                  skin={player.avatar}
+                  seed={player.id || player.name}
+                />
                 <span className="player-picker-text">
                   <span className="player-picker-name">{player.name}</span>
                   <span className="muted">{playerTypeText(player)}</span>

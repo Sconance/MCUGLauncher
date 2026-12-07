@@ -216,6 +216,25 @@
     box-shadow: none;
   }
 
+  .btn.account-delete-confirm {
+    border: 0;
+    background: var(--app-red);
+    color: #fff;
+    box-shadow: 0 2px 6px rgb(220 38 38 / 24%);
+  }
+
+  .btn.account-delete-confirm:hover:not(:disabled) {
+    background: #b91c1c;
+    color: #fff;
+    box-shadow: 0 4px 10px rgb(185 28 28 / 30%);
+  }
+
+  .account-icon-btn.is-danger:hover:not(:disabled) {
+    border-color: rgb(220 38 38 / 28%);
+    background: var(--app-red-bg);
+    color: var(--app-red);
+  }
+
   .btn.soft {
     border: 0;
     background: var(--app-accent-tint);
@@ -234,6 +253,40 @@
     border-color: transparent;
     background: transparent;
     box-shadow: none;
+  }
+
+  .btn.launch-square {
+    border: 0;
+    color: #fff;
+    background: #228cff;
+    box-shadow: 0 0 15px rgb(34 140 255 / 32%);
+  }
+
+  .btn.launch-square:not(:disabled):hover {
+    border: 0;
+    color: #fff;
+    background: #3d9bff;
+    box-shadow: 0 0 28px rgb(34 140 255 / 55%), 0 0 56px rgb(34 140 255 / 28%);
+  }
+
+  .btn.launch-square:disabled,
+  .btn.launch-square:disabled:hover {
+    border: 0;
+    background: #7fb2e0;
+    color: #f4f9ff;
+    box-shadow: none;
+  }
+
+  .btn.launch-square.is-running {
+    background: #1f9d63;
+    color: #fff;
+    box-shadow: 0 0 15px rgb(31 157 99 / 32%);
+  }
+
+  .btn.launch-square.is-running:not(:disabled):hover {
+    background: #d94b43;
+    color: #fff;
+    box-shadow: 0 0 28px rgb(217 75 67 / 48%), 0 0 52px rgb(217 75 67 / 24%);
   }
 
   /* ---------- 表单控件：输入框、下拉框、开关、分段选择 ---------- */
@@ -339,7 +392,8 @@
   .dl-icon-btn,
   .dl-fav,
   .dl-instance-row,
-  .server-action-btn {
+  .server-action-btn,
+  .account-icon-btn {
     background: var(--opaque-surface);
     border-color: var(--opaque-border-strong);
     box-shadow: var(--opaque-shadow-xs);
@@ -350,7 +404,8 @@
   .dl-icon-btn:hover,
   .dl-fav:hover,
   .dl-instance-row:hover,
-  .server-action-btn:hover:not(:disabled) {
+  .server-action-btn:hover:not(:disabled),
+  .account-icon-btn:hover:not(:disabled) {
     border-color: #ccc4b8;
     background: var(--opaque-surface);
     box-shadow: var(--opaque-shadow-sm);

@@ -14,12 +14,72 @@ use crate::{
     state::Backend,
 };
 
-/// 读取当前账号头像。
+/// 读取当前或指定账号头像。
 ///
-/// 磁盘读取与 base64 编码均在 `backend.data` 锁外执行并走进程内缓存。
+/// 磁盘读取、微软正版皮肤拉取与 base64 编码均在后台线程与 `backend.data` 锁外执行并走缓存；
+/// `refresh = Some(true)` 时强制绕过缓存重新从 Mojang 拉取。
 #[tauri::command]
-pub fn read_avatar(backend: State<'_, Backend>) -> AvatarInfo {
-    backend.resolve_current_avatar()
+pub async fn read_avatar(
+    app: AppHandle,
+    account_id: Option<String>,
+    refresh: Option<bool>,
+) -> AvatarInfo {
+    let handle = app.clone();
+    let force_refresh = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<Backend>()
+            .resolve_avatar(account_id.as_deref(), force_refresh)
+    })
+    .await
+    .unwrap_or_else(|_| avatar::fallback_avatar("", "offline"))
+}
+
+/// 读取当前或指定微软账号的披风 data URL；无披风或非正版账号返回 `None`。
+#[tauri::command]
+pub async fn read_cape(
+    app: AppHandle,
+    account_id: Option<String>,
+    refresh: Option<bool>,
+) -> Option<String> {
+    let handle = app.clone();
+    let force_refresh = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<Backend>()
+            .resolve_cape(account_id.as_deref(), force_refresh)
+    })
+    .await
+    .unwrap_or(None)
+}
+
+/// 将皮肤 PNG data URL 导出保存到用户指定的本地路径。
+#[tauri::command]
+pub async fn export_skin(path: String, data_url: String) -> Result<String, ApiError> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(ApiError::validation(
+            "保存路径不能为空。",
+            "path",
+            "请选择有效的保存位置。",
+        ));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        avatar::export_skin_data_url(Path::new(&trimmed), &data_url).map_err(|error| match error {
+            SkinSaveError::Validation { message, detail } => {
+                ApiError::validation(message, "dataUrl", detail)
+            }
+            SkinSaveError::Io { message, retryable } => ApiError {
+                code: "IO_ERROR".into(),
+                message,
+                retryable,
+                field_errors: HashMap::new(),
+            },
+        })
+    })
+    .await
+    .map_err(|_| internal_error("导出皮肤任务意外结束。"))??;
+    Ok("皮肤已保存到本地。".into())
 }
 
 /// 创建设备码会话并启动后台授权轮询。
@@ -71,6 +131,39 @@ pub async fn start_login(
     .map_err(|_| internal_error("微软登录后台任务意外结束。"))?
 }
 
+/// 新建并选中一个离线账号。
+#[tauri::command]
+pub fn add_offline_account(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    player: String,
+) -> Result<SavedInfo, ApiError> {
+    let id = generated_id("offline");
+    let created_id = {
+        let mut data = backend.data.lock().unwrap();
+        backend.add_offline_account(&mut data, id, player)?
+    };
+    let avatar_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
+        emit(&avatar_app, EVENT_AVATAR, avatar);
+    });
+    Ok(SavedInfo::changed(
+        "离线账号已添加并选中。",
+        vec![
+            ResourceKeyInfo {
+                kind: "overview".into(),
+                instance_id: None,
+            },
+            ResourceKeyInfo {
+                kind: "accounts".into(),
+                instance_id: None,
+            },
+        ],
+        vec![created_id],
+    ))
+}
+
 /// 按稳定 ID 切换当前账号。
 #[tauri::command]
 pub fn select_account(
@@ -82,8 +175,11 @@ pub fn select_account(
         let mut data = backend.data.lock().unwrap();
         backend.select_account(&mut data, &account_id)?;
     }
-    let avatar = backend.resolve_current_avatar();
-    emit(&app, EVENT_AVATAR, avatar);
+    let avatar_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
+        emit(&avatar_app, EVENT_AVATAR, avatar);
+    });
     Ok(SavedInfo::changed(
         "当前账号已切换。",
         vec![
@@ -111,8 +207,11 @@ pub fn forget_account(
         let mut data = backend.data.lock().unwrap();
         backend.forget_account(&mut data, &account_id)
     })?;
-    let avatar = backend.resolve_current_avatar();
-    emit(&app, EVENT_AVATAR, avatar);
+    let avatar_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
+        emit(&avatar_app, EVENT_AVATAR, avatar);
+    });
     Ok(SavedInfo::changed(
         "账号已从本机移除。",
         vec![

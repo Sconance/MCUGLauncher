@@ -76,7 +76,7 @@
 }
 
 .account-list.is-grid {
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(168px, 184px));
 }
 
 .account-list.is-list {
@@ -84,40 +84,63 @@
 }
 
 .account-card {
+  position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 10px;
   min-width: 0;
+  text-align: center;
+  cursor: pointer;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.account-card:hover:not(.is-active) {
+  box-shadow: inset 0 0 0 1px rgb(59 130 246 / 20%), var(--shadow-card);
+}
+
+.account-card:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 
 .account-list.is-list .account-card {
   flex-direction: row;
   align-items: center;
   gap: 12px;
+  text-align: left;
 }
 
 .account-card.is-active {
+  cursor: default;
   box-shadow: inset 0 0 0 1px rgb(59 130 246 / 32%), var(--shadow-card);
 }
 
 .account-card-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 8px;
+  width: 100%;
 }
 
 .account-list.is-list .account-card-top {
   flex: 0 0 auto;
+  justify-content: flex-start;
+  width: auto;
 }
 
 .account-card-avatar {
-  width: 48px;
-  height: 48px;
-  image-rendering: pixelated;
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 16%));
 }
 
 .account-card-current {
+  position: absolute;
+  top: 10px;
+  right: 10px;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--app-accent-wash);
@@ -126,12 +149,23 @@
   font-weight: 600;
 }
 
+.account-list.is-list .account-card-current {
+  position: static;
+}
+
 .account-card-info {
   display: flex;
   flex: 1;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   min-width: 0;
+  text-align: center;
+}
+
+.account-list.is-list .account-card-info {
+  align-items: flex-start;
+  text-align: left;
 }
 
 .account-card-name {
@@ -142,12 +176,95 @@
 
 .account-card-actions {
   display: flex;
+  align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.account-card-icon-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
 }
 
+.account-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgb(20 30 42 / 10%);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 66%);
+  color: var(--app-ink-2);
+  cursor: pointer;
+  transition:
+    background-color 120ms linear,
+    border-color 120ms linear,
+    color 120ms linear;
+}
+
+.account-icon-btn .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.account-icon-btn:hover:not(:disabled) {
+  border-color: rgb(20 30 42 / 22%);
+  background: rgb(255 255 255 / 92%);
+  color: var(--app-ink);
+}
+
+.account-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: rgb(220 38 38 / 28%);
+  background: var(--app-red-bg);
+  color: var(--app-red);
+}
+
+.account-delete-copy {
+  margin: 0;
+  color: var(--app-ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.btn.account-delete-confirm {
+  border: 0;
+  background: var(--app-red);
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn.account-delete-confirm:hover:not(:disabled) {
+  background: #b91c1c;
+  color: #fff;
+}
+
+.account-icon-btn:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.account-icon-btn.is-spinning .svg-icon {
+  animation: account-spin 700ms linear infinite;
+}
+
+@keyframes account-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .account-list.is-list .account-card-actions {
+  width: auto;
   justify-content: flex-end;
+}
+
+.account-list.is-list .account-card-icon-actions {
+  margin-left: 0;
 }
 
 .account-empty {
@@ -158,32 +275,143 @@
   padding: 24px;
 }
 
+.account-add-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.account-add-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-add-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--app-ink);
+}
+
+.account-add-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--app-ink-2);
+  cursor: pointer;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
+.account-add-close:hover {
+  background: rgb(18 31 43 / 7%);
+  color: var(--app-ink);
+}
+
+.account-add-close .svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
 .account-add-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.account-add-section {
+.account-add-field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
-.account-add-section + .account-add-section {
-  padding-top: 14px;
-  border-top: 1px solid var(--app-line);
-}
-
-.account-add-title {
-  margin: 0;
-  color: var(--app-ink);
-  font-size: 13px;
+.account-add-label {
+  font-size: 12.5px;
   font-weight: 600;
+  color: var(--app-ink);
+}
+
+.account-add-required {
+  color: var(--app-red);
+}
+
+.account-add-tabs {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgb(18 31 43 / 6%);
+}
+
+.account-add-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.account-add-tab .svg-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.account-add-tab:hover:not(:disabled):not(.is-active) {
+  color: var(--app-ink);
+}
+
+.account-add-tab.is-active {
+  border-color: rgb(18 31 43 / 8%);
+  background: #fff;
+  color: var(--app-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(18 31 43 / 10%);
+}
+
+.account-add-tab:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.account-add-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.account-add-code {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.08em;
 }
 
 .account-add-actions {
   display: flex;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 4px;
 }

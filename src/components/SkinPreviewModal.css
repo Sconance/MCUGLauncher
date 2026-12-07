@@ -1,0 +1,157 @@
+.skin-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skin-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skin-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--app-ink);
+}
+
+.skin-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--app-ink-2);
+  cursor: pointer;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
+.skin-modal-close:hover {
+  background: rgb(18 31 43 / 7%);
+  color: var(--app-ink);
+}
+
+.skin-modal-close .svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.skin-modal-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 340px;
+  overflow: hidden;
+}
+
+.skin-modal-canvas {
+  display: block;
+  width: 440px;
+  height: 340px;
+  max-width: 100%;
+  cursor: grab;
+}
+
+.skin-modal-canvas:active {
+  cursor: grabbing;
+}
+
+.skin-modal-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 62%);
+  color: var(--app-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  backdrop-filter: blur(4px);
+}
+
+.skin-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.skin-modal-controls,
+.skin-modal-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skin-modal-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-ink-2);
+  cursor: pointer;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
+.skin-modal-icon-btn:hover:not(:disabled) {
+  background: rgb(18 31 43 / 7%);
+  color: var(--app-ink);
+}
+
+.skin-modal-icon-btn.is-active {
+  background: var(--app-accent-wash);
+  color: var(--app-accent-deep);
+}
+
+.skin-modal-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.skin-modal-icon-btn .svg-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.skin-modal-cape {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 4px;
+}
+
+.skin-modal-cape.is-disabled {
+  opacity: 0.55;
+}
+
+.skin-modal-cape-label {
+  font-size: 13px;
+  color: var(--app-ink);
+  user-select: none;
+}
+
+.skin-modal-manage {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-line);
+}

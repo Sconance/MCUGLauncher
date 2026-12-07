@@ -19,9 +19,9 @@ interface LaunchSettingsProps {
   active: boolean;
 }
 
-/** 启动：游戏目录、内存、窗口与玩家名，以及独立的 Java 路径与本机扫描卡片。 */
+/** 启动：游戏目录、内存与窗口，以及独立的 Java 路径与本机扫描卡片。 */
 export default function LaunchSettings({ active }: LaunchSettingsProps) {
-  const { overview, settings, accounts, resourceVersions, refreshSettingsResources } = useSettingsData();
+  const { settings, resourceVersions, refreshSettingsResources } = useSettingsData();
   const { say } = useSettingsStatus();
   const showJavaArch = useJavaArchShown();
   const [root, setRoot] = useState("");
@@ -29,7 +29,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
   const [ram, setRam] = useState("4096");
   const [width, setWidth] = useState("1280");
   const [height, setHeight] = useState("720");
-  const [player, setPlayer] = useState("");
   const [autoMemory, setAutoMemory] = useState(true);
   const [autoChinese, setAutoChinese] = useState(true);
   const [prompt, setPrompt] = useState<null | "root">(null);
@@ -53,11 +52,10 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
     setRam(String(settings.ram));
     setWidth(String(settings.width));
     setHeight(String(settings.height));
-    setPlayer(accounts.find((account) => account.id === overview.activeAccountId)?.player ?? "");
     setAutoMemory(settings.autoMemory);
     setAutoChinese(settings.autoChinese);
     setHydrated(true);
-  }, [hydrated, settings, accounts, overview]);
+  }, [hydrated, settings]);
 
   const scanJava = async (refresh = false) => {
     setJavaScanning(true);
@@ -85,7 +83,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
   const roots = Array.from(new Set([...settings.gameRoots, settings.root, root])).filter(
     (value) => value.length > 0,
   );
-  const offline = accounts.find((account) => account.id === overview.activeAccountId)?.kind === "offline";
 
   const persistSettings = async (
     channel: "launch:settings" | "launch:java",
@@ -124,10 +121,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
       say("launch:settings", `窗口高需在 ${LIMITS.windowHeightMin}–${LIMITS.windowHeightMax} 之间。`);
       return;
     }
-    if (offline && player.trim().length === 0) {
-      say("launch:settings", "离线账号需要填写玩家名。");
-      return;
-    }
     await persistSettings(
       "launch:settings",
       {
@@ -138,7 +131,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
         height: heightValue,
         autoMemory,
         autoChinese,
-        ...(offline ? { player: player.trim() } : {}),
       },
       "正在保存…",
     );
@@ -310,23 +302,6 @@ export default function LaunchSettings({ active }: LaunchSettingsProps) {
             }
           >
             <span className="setting-subtitle">仅在实例缺少语言选项时生效</span>
-          </SettingRow>
-
-          <SettingRow
-            title={offline ? "离线玩家名" : "玩家名"}
-            control={
-              <AppInput
-                className="setting-control-input"
-                placeholder={offline ? "输入离线玩家名" : ""}
-                value={player}
-                disabled={!offline}
-                onChange={(event) => setPlayer(event.target.value)}
-              />
-            }
-          >
-            <span className="setting-subtitle">
-              {offline ? "仅离线账号可修改" : "在线账号不可修改"}
-            </span>
           </SettingRow>
 
           <div className="settings-actions">

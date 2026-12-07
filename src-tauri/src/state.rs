@@ -42,7 +42,22 @@ impl Backend {
         data.games.clear();
         data.state
             .accounts
-            .retain(|account| account.kind == "offline");
+            .retain(|account| !config.offline_account_hidden && account.kind == "offline");
+        for offline in &config.offline_accounts {
+            if !data
+                .state
+                .accounts
+                .iter()
+                .any(|account| account.id == offline.id)
+            {
+                data.state.accounts.push(crate::model::AccountInfo {
+                    id: offline.id.clone(),
+                    kind: "offline".into(),
+                    player: offline.player.clone(),
+                    status: "ready".into(),
+                });
+            }
+        }
         data.state.accounts.extend(
             store::load_accounts(&config_dir)?
                 .iter()
@@ -103,21 +118,66 @@ impl Backend {
     /// 只在 `data` 锁内提取账号与皮肤路径快照，随后的磁盘 IO 与 base64 编码
     /// 全部在 `data` 锁外完成，并复用 `AvatarCache` 避免重复读盘。
     pub(crate) fn resolve_current_avatar(&self) -> AvatarInfo {
-        let (player, kind, offline_skin) = {
+        self.resolve_avatar(None, false)
+    }
+
+    pub(crate) fn resolve_avatar(
+        &self,
+        target_account_id: Option<&str>,
+        force_refresh: bool,
+    ) -> AvatarInfo {
+        let (account_id, player, kind, offline_skin) = {
             let data = self.data.lock().unwrap();
-            let account = data
-                .state
-                .active_account_id
-                .as_deref()
+            let lookup_id = target_account_id.or(data.state.active_account_id.as_deref());
+            let account = lookup_id
                 .and_then(|id| data.state.accounts.iter().find(|account| account.id == id));
-            let (player, kind) = match account {
-                Some(account) => (account.player.clone(), account.kind.clone()),
-                None => (String::new(), "offline".into()),
+            let (account_id, player, kind) = match account {
+                Some(account) => (
+                    Some(account.id.clone()),
+                    account.player.clone(),
+                    account.kind.clone(),
+                ),
+                None => (None, String::new(), "offline".into()),
             };
-            (player, kind, data.state.config.offline_skin.clone())
+            (
+                account_id,
+                player,
+                kind,
+                data.state.config.offline_skin.clone(),
+            )
         };
-        self.avatar_cache
-            .resolve(&player, &kind, offline_skin.as_deref())
+        self.avatar_cache.resolve_with_account(
+            &player,
+            &kind,
+            account_id.as_deref(),
+            offline_skin.as_deref(),
+            Some(&self.config_dir),
+            force_refresh,
+        )
+    }
+
+    /// 读取指定（或当前激活）微软账号的披风 data URL；无披风或非正版账号返回 `None`。
+    pub(crate) fn resolve_cape(
+        &self,
+        target_account_id: Option<&str>,
+        force_refresh: bool,
+    ) -> Option<String> {
+        let (account_id, kind) = {
+            let data = self.data.lock().unwrap();
+            let lookup_id = target_account_id.or(data.state.active_account_id.as_deref());
+            let account = lookup_id
+                .and_then(|id| data.state.accounts.iter().find(|account| account.id == id));
+            match account {
+                Some(account) => (Some(account.id.clone()), account.kind.clone()),
+                None => (None, "offline".into()),
+            }
+        };
+        self.avatar_cache.resolve_cape(
+            &kind,
+            account_id.as_deref(),
+            Some(&self.config_dir),
+            force_refresh,
+        )
     }
 
     pub(crate) fn save_config(
@@ -159,21 +219,35 @@ impl Backend {
     }
 
     pub(crate) fn select_account(&self, data: &mut Data, account_id: &str) -> Result<(), ApiError> {
+        let mut restored_offline = false;
         if !data
             .state
             .accounts
             .iter()
             .any(|account| account.id == account_id)
         {
-            return Err(ApiError {
-                code: "NOT_FOUND".into(),
-                message: "账号不存在。".into(),
-                retryable: false,
-                field_errors: Default::default(),
-            });
+            if account_id == "account-demo-offline" {
+                data.state.accounts.push(crate::model::AccountInfo {
+                    id: "account-demo-offline".into(),
+                    kind: "offline".into(),
+                    player: "LocalPlayer".into(),
+                    status: "ready".into(),
+                });
+                restored_offline = true;
+            } else {
+                return Err(ApiError {
+                    code: "NOT_FOUND".into(),
+                    message: "账号不存在。".into(),
+                    retryable: false,
+                    field_errors: Default::default(),
+                });
+            }
         }
         let mut config = data.state.config.clone();
         config.active_account_id = Some(account_id.into());
+        if restored_offline {
+            config.offline_account_hidden = false;
+        }
         self.write_config(data, config)?;
         data.state.active_account_id = Some(account_id.into());
         data.touch(StateResource::Overview);
@@ -226,13 +300,72 @@ impl Backend {
             .map_err(|_| (&microsoft::Error::storage("无法读取微软账号列表。")).into())
     }
 
+    /// 新建并选中一个离线账号，持久化到启动器配置。
+    pub(crate) fn add_offline_account(
+        &self,
+        data: &mut Data,
+        id: String,
+        player: String,
+    ) -> Result<String, ApiError> {
+        let trimmed = player.trim();
+        if trimmed.is_empty() {
+            return Err(ApiError::validation(
+                "请填写离线账号名称。",
+                "player",
+                "账号名称不能为空。",
+            ));
+        }
+        if trimmed.chars().count() > 32 {
+            return Err(ApiError::validation(
+                "离线账号名称过长。",
+                "player",
+                "账号名称不能超过 32 个字符。",
+            ));
+        }
+        if trimmed.chars().any(|ch| ch.is_control()) {
+            return Err(ApiError::validation(
+                "离线账号名称包含无效字符。",
+                "player",
+                "请勿包含换行或控制字符。",
+            ));
+        }
+        if data.state.accounts.iter().any(|account| {
+            account.kind == "offline" && account.player.eq_ignore_ascii_case(trimmed)
+        }) {
+            return Err(ApiError::validation(
+                "已存在同名离线账号。",
+                "player",
+                "请使用其他角色名称。",
+            ));
+        }
+        let mut config = data.state.config.clone();
+        config
+            .offline_accounts
+            .push(crate::launcher_config::OfflineAccountConfig {
+                id: id.clone(),
+                player: trimmed.to_owned(),
+            });
+        config.active_account_id = Some(id.clone());
+        self.write_config(data, config)?;
+        data.state.accounts.push(crate::model::AccountInfo {
+            id: id.clone(),
+            kind: "offline".into(),
+            player: trimmed.to_owned(),
+            status: "ready".into(),
+        });
+        data.state.active_account_id = Some(id.clone());
+        data.touch(StateResource::Overview);
+        data.touch(StateResource::Accounts);
+        Ok(id)
+    }
+
     // Called under the credential lock for this account.
     pub(crate) fn forget_account(&self, data: &mut Data, account_id: &str) -> Result<(), ApiError> {
         let account = data
             .state
             .accounts
             .iter()
-            .find(|account| account.id == account_id && account.kind != "offline")
+            .find(|account| account.id == account_id)
             .ok_or_else(|| ApiError {
                 code: "NOT_FOUND".into(),
                 message: "可移除的账号不存在。".into(),
@@ -240,6 +373,7 @@ impl Backend {
                 field_errors: Default::default(),
             })?;
         let microsoft = account.kind == "microsoft";
+        let offline = account.kind == "offline";
         let is_active = data.state.active_account_id.as_deref() == Some(account_id);
         if microsoft {
             let mut records = self.microsoft_accounts()?;
@@ -250,9 +384,28 @@ impl Backend {
                 .forget(account_id, || staged.commit(&self.config_dir))
                 .map_err(|error| ApiError::from(&error))?;
         }
-        if is_active {
+        if is_active || offline {
             let mut config = data.state.config.clone();
-            config.active_account_id = None;
+            if is_active {
+                config.active_account_id = None;
+            }
+            if offline {
+                if account_id == "account-demo-offline" {
+                    config.offline_account_hidden = true;
+                }
+                config
+                    .offline_accounts
+                    .retain(|entry| entry.id != account_id);
+                let has_other_offline = data
+                    .state
+                    .accounts
+                    .iter()
+                    .any(|item| item.kind == "offline" && item.id != account_id);
+                if !has_other_offline {
+                    config.offline_skin = None;
+                    self.avatar_cache.clear();
+                }
+            }
             if let Err(error) = self.write_config(data, config) {
                 if !microsoft {
                     return Err(error);
@@ -261,7 +414,9 @@ impl Backend {
                 eprintln!("[mcugl] {}", error.message);
                 data.state.config.active_account_id = None;
             }
-            data.state.active_account_id = None;
+            if is_active {
+                data.state.active_account_id = None;
+            }
         }
         data.state
             .accounts
