@@ -53,12 +53,18 @@ pub async fn read_cape(
 
 /// 将 PNG 皮肤导出到用户指定的文件。
 #[tauri::command]
-pub fn export_skin(
-    backend: State<'_, Backend>,
+pub async fn export_skin(
+    app: AppHandle,
     path: std::path::PathBuf,
     data_url: String,
 ) -> Result<String, ApiError> {
-    skin_export::export(&path, &data_url, backend.config_dir()).map_err(|error| match error {
+    let config_dir = app.state::<Backend>().config_dir().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        skin_export::export(&path, &data_url, &config_dir)
+    })
+    .await
+    .map_err(|_| internal_error("导出皮肤的后台任务意外结束。"))?
+    .map_err(|error| match error {
         skin_export::Error::Data(message) => {
             ApiError::validation("皮肤数据无效。", "dataUrl", message)
         }

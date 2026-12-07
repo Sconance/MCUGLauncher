@@ -30,6 +30,8 @@
 
 ## 已验证
 
+- Windows 披风与皮肤导出验证通过。格式检查、严格 Clippy、139 项 Rust 测试、SDK 72 项顺序校验和前端构建均通过。[验证结果](2026-12-07-cape-and-skin-export.md)
+
 - Windows 账号存储验证通过。格式检查、严格 Clippy、Rust 测试、DTO 生成和前端构建均以 0 退出，133 项 Rust 测试通过。[验证结果](2026-12-07-account-store.md)
 - Windows 本轮选择持久化验证通过。格式检查和严格 Clippy 退出码为 0，121 项 Rust 测试通过。[验证结果](2026-12-07-persist-selection.md)
 - Windows 严格 Clippy 无警告、格式检查通过，并已配置 GitHub Actions。[CI 与本地验证报告](2026-12-02-ci-lint.md)

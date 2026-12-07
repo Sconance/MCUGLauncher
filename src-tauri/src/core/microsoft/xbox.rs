@@ -194,8 +194,27 @@ mod tests {
         let profile: Profile =
             serde_json::from_value(json!({"id": "uuid", "name": "Player"})).unwrap();
         assert_eq!(profile.name, "Player");
+        assert_eq!(profile.active_cape(), None);
         let entitlements: Entitlements = serde_json::from_value(json!({"items": []})).unwrap();
         assert!(entitlements.items.is_empty());
+    }
+
+    #[test]
+    fn selects_only_an_active_http_cape_from_the_profile() {
+        let profile: Profile = serde_json::from_value(json!({
+            "id": "uuid",
+            "name": "Player",
+            "capes": [
+                {"state": "INACTIVE", "url": "https://textures.minecraft.net/old"},
+                {"state": "ACTIVE", "url": "file:///cape"},
+                {"state": "ACTIVE", "url": "https://textures.minecraft.net/cape"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            profile.active_cape().as_deref(),
+            Some("https://textures.minecraft.net/cape")
+        );
     }
 
     #[test]

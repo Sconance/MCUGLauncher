@@ -74,14 +74,14 @@ fn protected_roots(config_dir: &Path) -> Vec<PathBuf> {
 
 fn destination(path: &Path, config_dir: &Path) -> Result<PathBuf, Error> {
     let invalid = || Error::Path("请选择已有目录中的 .png 文件路径。".into());
-    let raw = path.as_os_str().as_encoded_bytes();
-    if raw
-        .last()
-        .is_some_and(|byte| std::path::is_separator(char::from(*byte)))
+    let name = path.file_name().ok_or_else(invalid)?;
+    if !path
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(name.as_encoded_bytes())
     {
         return Err(invalid());
     }
-    let name = path.file_name().ok_or_else(invalid)?;
     validate_filename(name).map_err(|_| invalid())?;
     if !path
         .extension()
@@ -213,6 +213,7 @@ mod tests {
             temp.path().join("skin.jpg"),
             temp.path().join("NUL.png"),
             temp.path().join("skin.png/"),
+            temp.path().join("skin.png/."),
             temp.path().join("missing/skin.png"),
             protected.join("skin.png"),
         ] {
