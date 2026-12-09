@@ -11,7 +11,7 @@ use std::time::Duration;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub(crate) use store::{AuthType, ThirdPartySource};
+pub(crate) use store::{AuthType, SourcePresetInput, ThirdPartySource};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
@@ -92,6 +92,11 @@ fn normalize_root(value: &str) -> Result<String, Error> {
 
 fn endpoint(root: &str, path: &str) -> Result<Url, Error> {
     // Append to the configured API prefix, keeping credentials on the same origin.
+    let path = endpoint_path(path)?;
+    http_url(&format!("{}/{path}", normalize_root(root)?))
+}
+
+fn endpoint_path(path: &str) -> Result<&str, Error> {
     let path = path.strip_prefix('/').unwrap_or(path);
     if path.is_empty()
         || !path
@@ -101,7 +106,7 @@ fn endpoint(root: &str, path: &str) -> Result<Url, Error> {
     {
         return Err(Error::InvalidInput);
     }
-    http_url(&format!("{}/{path}", normalize_root(root)?))
+    Ok(path)
 }
 
 async fn send(request: RequestBuilder) -> Result<reqwest::Response, Error> {

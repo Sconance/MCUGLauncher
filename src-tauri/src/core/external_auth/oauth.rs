@@ -3,11 +3,13 @@ use std::time::{Duration, Instant};
 use reqwest::{Client, Url};
 
 use super::{
-    Deserialize, Error, LoginResult, Tokens, body, client, decode, endpoint, http_url, send,
+    Deserialize, Error, LoginResult, ThirdPartySource, Tokens, body, client, decode, endpoint,
+    http_url, send, store::nonempty_trimmed,
 };
 
+#[derive(Default)]
 pub(crate) struct OAuthOptions {
-    pub client_id: String,
+    pub client_id: Option<String>,
     pub scope: Option<String>,
     pub device_authorization_path: Option<String>,
     pub token_path: Option<String>,
@@ -59,22 +61,34 @@ pub(super) enum TokenResponse {
 }
 
 impl OAuth {
-    pub fn new(root: &str, options: OAuthOptions) -> Result<Self, Error> {
-        if options.client_id.trim().is_empty() {
-            return Err(Error::InvalidInput);
-        }
+    pub fn new(source: &ThirdPartySource, options: OAuthOptions) -> Result<Self, Error> {
+        let root = &source.api_url;
+        let preset = &source.preset;
+        let client_id = options
+            .client_id
+            .as_deref()
+            .or(preset.client_id.as_deref())
+            .ok_or(Error::InvalidInput)?;
         Ok(Self {
             client: client()?,
-            client_id: options.client_id,
-            scope: options.scope,
+            client_id: nonempty_trimmed(client_id)?,
+            scope: options.scope.or_else(|| preset.scope.clone()),
             device_endpoint: endpoint(
                 root,
                 options
                     .device_authorization_path
                     .as_deref()
+                    .or(preset.device_code_path.as_deref())
                     .unwrap_or("device_authorization"),
             )?,
-            token_endpoint: endpoint(root, options.token_path.as_deref().unwrap_or("token"))?,
+            token_endpoint: endpoint(
+                root,
+                options
+                    .token_path
+                    .as_deref()
+                    .or(preset.token_path.as_deref())
+                    .unwrap_or("token"),
+            )?,
         })
     }
 
@@ -285,16 +299,59 @@ pub(super) fn parse_token(
 mod tests {
     use super::*;
 
+    fn source() -> ThirdPartySource {
+        serde_json::from_str(
+            r#"{"id":"id","name":"OAuth","apiUrl":"https://example.test/base","authType":"oauth"}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn options_override_source_fields_and_use_default_endpoints() {
+        let mut source = source();
+        assert!(matches!(
+            OAuth::new(&source, OAuthOptions::default()),
+            Err(Error::InvalidInput)
+        ));
+        source.preset.client_id = Some(" stored ".into());
+        let oauth = OAuth::new(&source, OAuthOptions::default()).unwrap();
+        assert_eq!(oauth.client_id, "stored");
+        assert_eq!(oauth.scope, None);
+        assert_eq!(oauth.device_endpoint.path(), "/base/device_authorization");
+        assert_eq!(oauth.token_endpoint.path(), "/base/token");
+
+        source.preset.scope = Some("openid profile".into());
+        source.preset.device_code_path = Some("/oauth/device".into());
+        source.preset.token_path = Some("oauth/token".into());
+        let oauth = OAuth::new(&source, OAuthOptions::default()).unwrap();
+        assert_eq!(oauth.scope.as_deref(), Some("openid profile"));
+        assert_eq!(oauth.device_endpoint.path(), "/base/oauth/device");
+        assert_eq!(oauth.token_endpoint.path(), "/base/oauth/token");
+
+        let oauth = OAuth::new(
+            &source,
+            OAuthOptions {
+                client_id: Some(" override ".into()),
+                scope: Some("profile".into()),
+                device_authorization_path: Some("device".into()),
+                token_path: Some("token".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(oauth.client_id, "override");
+        assert_eq!(oauth.scope.as_deref(), Some("profile"));
+        assert_eq!(oauth.device_endpoint.path(), "/base/device");
+        assert_eq!(oauth.token_endpoint.path(), "/base/token");
+    }
+
     #[test]
     fn poll_backoff_and_terminal_states() {
         let authorization = parse_device(br#"{"device_code":"device","user_code":"user","verification_uri":"https://example.test/activate","expires_in":900}"#).unwrap();
         let oauth = OAuth::new(
-            "https://example.test",
+            &source(),
             OAuthOptions {
-                client_id: "client".to_owned(),
-                scope: None,
-                device_authorization_path: None,
-                token_path: None,
+                client_id: Some("client".to_owned()),
+                ..OAuthOptions::default()
             },
         )
         .unwrap();

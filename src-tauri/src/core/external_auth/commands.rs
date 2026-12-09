@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::{
-    AuthType, Error, LoginResult, ThirdPartySource,
+    AuthType, Error, LoginResult, SourcePresetInput, ThirdPartySource,
     oauth::{DeviceSession, OAuth, OAuthOptions, Poll},
     store,
     yggdrasil::Yggdrasil,
@@ -20,8 +20,9 @@ pub(crate) fn add_third_party_source(
     name: &str,
     api_url: &str,
     auth_type: AuthType,
+    preset: Option<SourcePresetInput>,
 ) -> Result<ThirdPartySource, Error> {
-    store::add(config_dir, name, api_url, auth_type)
+    store::add(config_dir, name, api_url, auth_type, preset)
 }
 
 pub(crate) fn update_third_party_source(
@@ -29,8 +30,9 @@ pub(crate) fn update_third_party_source(
     id: &str,
     name: Option<&str>,
     api_url: Option<&str>,
+    preset: Option<SourcePresetInput>,
 ) -> Result<ThirdPartySource, Error> {
-    store::update(config_dir, id, name, api_url)
+    store::update(config_dir, id, name, api_url, preset)
 }
 
 pub(crate) fn remove_third_party_source(config_dir: &Path, id: &str) -> Result<(), Error> {
@@ -65,7 +67,7 @@ pub(crate) async fn start_third_party_login(
             Ok(LoginStart::Authenticated(Box::new(result)))
         }
         (AuthType::OAuth, LoginInput::DeviceCode(options)) => {
-            let session = OAuth::new(&source.api_url, options)?.begin().await?;
+            let session = OAuth::new(&source, options)?.begin().await?;
             Ok(LoginStart::DeviceCode(Box::new(session)))
         }
         _ => Err(Error::InvalidInput),

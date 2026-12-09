@@ -15,9 +15,22 @@
 | `src-tauri/src/core/external_auth/tests.rs` | 存储、URL、协议解析与错误映射测试 |
 | `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` | 直接依赖 UUID v4 用于本地来源 ID 和 Yggdrasil client token |
 
-来源记录的 Rust 类型为 `ThirdPartySource { id, name, api_url, auth_type }`。配置目录下的 `login-sources.json` 以 `schemaVersion: 1` 和 `sources` 保存记录。字段以 camelCase 写入，`authType` 为 `yggdrasil` 或 `oauth`。名称去掉首尾空白后必须非空。认证根地址仅接受 HTTP 或 HTTPS，优先配置 HTTPS，保留基础路径并移除末尾斜杠。URL 中的用户信息、查询参数和片段均拒绝。更新名称或地址时 UUID 保持稳定。
+来源记录的 Rust 类型为 `ThirdPartySource`，包含 `id`、`name`、`api_url`、`auth_type` 和 `preset`。配置目录下的 `login-sources.json` 以 `schemaVersion: 1` 和 `sources` 保存记录。字段以 camelCase 写入，`authType` 为 `yggdrasil` 或 `oauth`。名称去掉首尾空白后必须非空。认证根地址仅接受 HTTP 或 HTTPS，优先配置 HTTPS，保留基础路径并移除末尾斜杠。URL 中的用户信息、查询参数和片段均拒绝。更新来源时 UUID 保持稳定。
 
-文件缺失时返回空列表。未知版本、无效记录或重复 ID 会返回存储错误。进程内的修改串行执行，临时文件在同一目录写入并同步后通过 `NamedTempFile::persist` 原子替换。配置文件只保存来源元数据。OAuth 的 `client_id`、`scope` 和端点路径由登录调用传入。
+OAuth 连接预设直接写在来源记录中：
+
+| JSON 字段 | 用途 |
+| --- | --- |
+| `clientId` | OAuth 客户端标识，去掉首尾空白后必须非空 |
+| `scope` | 请求的 OAuth 权限范围，缺省时省略表单中的 `scope` |
+| `deviceCodePath` | 设备授权端点相对路径，默认为 `device_authorization` |
+| `tokenPath` | 令牌端点相对路径，默认为 `token` |
+
+端点路径追加到来源的 API 基础路径，允许一个前导斜杠。路径仅允许 ASCII 字母、数字和 `/-._~`，且拒绝空段、`.` 和 `..` 路径段。Yggdrasil 继续使用现有的认证端点。
+
+四个预设字段均可省略，读取旧版记录时默认缺省，写回时省略缺省字段，因此沿用 `schemaVersion: 1`。文件缺失时返回空列表。未知版本、无效记录（包括非法预设）或重复 ID 返回 `InvalidStore`。进程内的修改串行执行，临时文件在同一目录写入并同步后通过 `NamedTempFile::persist` 原子替换。
+
+添加和更新函数接收可选的 `SourcePresetInput`。更新省略该参数时保留原预设，传入对象时替换整组预设，传入空对象可以清除。OAuth 启动时按字段优先使用调用方的 `OAuthOptions`，再读取来源预设，最后使用表中的默认行为。客户端标识缺少通用默认值，调用方与来源均未提供时返回 `InvalidInput`。
 
 ## 协议行为
 
@@ -39,7 +52,7 @@
 
 ## 测试与未覆盖项
 
-使用 `TempDir` 覆盖缺失文件、配置目录创建、CRUD、磁盘重读、ID 稳定、非法名称／URL／类型、版本校验、无效数据保留、替换后暂存文件清理和进程内并发修改。协议测试覆盖 Yggdrasil 已选角色、候选角色、空角色和错误码，以及 OAuth 设备码、轮询响应、间隔变化、终止状态和令牌刷新。测试使用内存响应样本，无真实 HTTP 请求。
+使用 `TempDir` 覆盖缺失文件、配置目录创建、CRUD、磁盘重读、ID 稳定、非法名称／URL／类型、版本校验、无效数据保留、替换后暂存文件清理和进程内并发修改。预设测试覆盖保存、重读、替换、清除、旧文件兼容，以及对非法路径和空客户端标识的拒绝。协议测试覆盖 Yggdrasil 已选角色、候选角色、空角色和错误码，以及 OAuth 设备码、轮询响应、间隔变化、终止状态和令牌刷新。OAuth 构造测试检查预设、调用方覆盖和默认端点的解析结果。测试使用内存响应样本，无真实 HTTP 请求。
 
 待验证的范围包括认证服务商实机兼容性、应用进程之间的并发配置修改、断电恢复、前端和游戏端到端流程，以及 OAuth 服务商的 Minecraft 令牌和角色适配。
 

@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
 };
 
-use super::{Deserialize, Error, Serialize, normalize_root};
+use super::{Deserialize, Error, Serialize, endpoint_path, normalize_root};
 
 const FILE_NAME: &str = "login-sources.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -27,6 +27,38 @@ pub(crate) struct ThirdPartySource {
     pub name: String,
     pub api_url: String,
     pub auth_type: AuthType,
+    #[serde(flatten)]
+    pub preset: SourcePresetInput,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SourcePresetInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_code_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_path: Option<String>,
+}
+
+impl SourcePresetInput {
+    fn validate(&mut self) -> Result<(), Error> {
+        self.client_id = self
+            .client_id
+            .as_deref()
+            .map(nonempty_trimmed)
+            .transpose()?;
+        for path in [&self.device_code_path, &self.token_path]
+            .into_iter()
+            .flatten()
+        {
+            endpoint_path(path)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -36,7 +68,7 @@ struct SourceFile {
     sources: Vec<ThirdPartySource>,
 }
 
-fn name(value: &str) -> Result<String, Error> {
+pub(super) fn nonempty_trimmed(value: &str) -> Result<String, Error> {
     let value = value.trim();
     if value.is_empty() {
         return Err(Error::InvalidInput);
@@ -59,8 +91,9 @@ pub(super) fn list(directory: &Path) -> Result<Vec<ThirdPartySource>, Error> {
         if source.id.trim().is_empty() || !ids.insert(&source.id) {
             return Err(Error::InvalidStore);
         }
-        source.name = name(&source.name).map_err(|_| Error::InvalidStore)?;
+        source.name = nonempty_trimmed(&source.name).map_err(|_| Error::InvalidStore)?;
         source.api_url = normalize_root(&source.api_url).map_err(|_| Error::InvalidStore)?;
+        source.preset.validate().map_err(|_| Error::InvalidStore)?;
     }
     Ok(file.sources)
 }
@@ -97,8 +130,11 @@ pub(super) fn add(
     display_name: &str,
     api_url: &str,
     auth_type: AuthType,
+    preset: Option<SourcePresetInput>,
 ) -> Result<ThirdPartySource, Error> {
-    let name = name(display_name)?;
+    let name = nonempty_trimmed(display_name)?;
+    let mut preset = preset.unwrap_or_default();
+    preset.validate()?;
     let api_url = normalize_root(api_url)?;
     modify(directory, |sources| {
         let id = loop {
@@ -112,6 +148,7 @@ pub(super) fn add(
             name,
             api_url,
             auth_type,
+            preset,
         };
         sources.push(source.clone());
         Ok(source)
@@ -123,9 +160,13 @@ pub(super) fn update(
     id: &str,
     display_name: Option<&str>,
     api_url: Option<&str>,
+    mut preset: Option<SourcePresetInput>,
 ) -> Result<ThirdPartySource, Error> {
-    let display_name = display_name.map(name).transpose()?;
+    let display_name = display_name.map(nonempty_trimmed).transpose()?;
     let api_url = api_url.map(normalize_root).transpose()?;
+    if let Some(preset) = &mut preset {
+        preset.validate()?;
+    }
     modify(directory, |sources| {
         let source = sources
             .iter_mut()
@@ -136,6 +177,9 @@ pub(super) fn update(
         }
         if let Some(api_url) = api_url {
             source.api_url = api_url;
+        }
+        if let Some(preset) = preset {
+            source.preset = preset;
         }
         Ok(source.clone())
     })

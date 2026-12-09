@@ -3,12 +3,106 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::{
-    AuthType, Error, ThirdPartySource, check_status,
+    AuthType, Error, SourcePresetInput, ThirdPartySource, check_status,
     commands::*,
     endpoint,
     oauth::{TokenResponse, parse_device, parse_token},
     yggdrasil::{parse_login, parse_validation},
 };
+
+#[test]
+fn oauth_preset_round_trips_and_can_be_replaced_or_cleared() {
+    let directory = TempDir::new().unwrap();
+    let config = directory.path();
+    let source = add_third_party_source(
+        config,
+        "OAuth",
+        "https://example.test/base",
+        AuthType::OAuth,
+        Some(SourcePresetInput {
+            client_id: Some(" client ".into()),
+            scope: Some("openid profile".into()),
+            device_code_path: Some("/oauth/device".into()),
+            token_path: Some("oauth/token".into()),
+        }),
+    )
+    .unwrap();
+    assert_eq!(source.preset.client_id.as_deref(), Some("client"));
+    assert_eq!(
+        list_third_party_sources(config).unwrap(),
+        std::slice::from_ref(&source)
+    );
+    let path = config.join("login-sources.json");
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["sources"][0]["deviceCodePath"], "/oauth/device");
+
+    let renamed =
+        update_third_party_source(config, &source.id, Some("Renamed"), None, None).unwrap();
+    assert_eq!(renamed.preset, source.preset);
+    for preset in [
+        SourcePresetInput {
+            client_id: Some("new-client".into()),
+            ..Default::default()
+        },
+        SourcePresetInput::default(),
+    ] {
+        let updated =
+            update_third_party_source(config, &source.id, None, None, Some(preset.clone()))
+                .unwrap();
+        assert_eq!(updated.id, source.id);
+        assert_eq!(updated.preset, preset);
+        assert_eq!(list_third_party_sources(config).unwrap(), [updated]);
+    }
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["sources"][0].as_object().unwrap().len(), 4);
+}
+
+#[test]
+fn legacy_sources_load_and_invalid_presets_are_rejected() {
+    let directory = TempDir::new().unwrap();
+    let config = directory.path();
+    let path = config.join("login-sources.json");
+    let mut file = serde_json::json!({
+        "schemaVersion": 1,
+        "sources": [{"id": "id", "name": "OAuth", "apiUrl": "https://example.test", "authType": "oauth"}]
+    });
+    let legacy = file.to_string();
+    fs::write(&path, &legacy).unwrap();
+    let sources = list_third_party_sources(config).unwrap();
+    assert_eq!(sources[0].preset, SourcePresetInput::default());
+
+    for (field, value) in [
+        ("clientId", "  "),
+        ("deviceCodePath", "../device"),
+        ("deviceCodePath", "//other.test/device"),
+        ("tokenPath", "https://other.test/token"),
+        ("tokenPath", "token?param=1"),
+        ("tokenPath", "oauth/%2e%2e/token"),
+    ] {
+        file["sources"][0][field] = value.into();
+        let preset =
+            serde_json::from_value::<SourcePresetInput>(file["sources"][0].clone()).unwrap();
+        assert_eq!(
+            add_third_party_source(
+                config,
+                "OAuth",
+                "https://example.test",
+                AuthType::OAuth,
+                Some(preset.clone())
+            ),
+            Err(Error::InvalidInput),
+        );
+        assert_eq!(
+            update_third_party_source(config, "id", None, None, Some(preset)),
+            Err(Error::InvalidInput),
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+        fs::write(&path, file.to_string()).unwrap();
+        assert_eq!(list_third_party_sources(config), Err(Error::InvalidStore));
+        file["sources"][0].as_object_mut().unwrap().remove(field);
+        fs::write(&path, &legacy).unwrap();
+    }
+}
 
 #[test]
 fn source_crud_reloads_from_disk() {
@@ -22,10 +116,17 @@ fn source_crud_reloads_from_disk() {
         " Example ",
         " HTTPS://EXAMPLE.test:443/base/// ",
         AuthType::Yggdrasil,
+        None,
     )
     .unwrap();
-    let second =
-        add_third_party_source(&config, "OAuth", "http://example.test/", AuthType::OAuth).unwrap();
+    let second = add_third_party_source(
+        &config,
+        "OAuth",
+        "http://example.test/",
+        AuthType::OAuth,
+        None,
+    )
+    .unwrap();
     assert_eq!(first.name, "Example");
     assert_eq!(first.api_url, "https://example.test/base");
     assert_ne!(first.id, second.id);
@@ -39,6 +140,7 @@ fn source_crud_reloads_from_disk() {
         &first.id,
         Some("Renamed"),
         Some("https://auth.example.test/"),
+        None,
     )
     .unwrap();
     assert_eq!(updated.id, first.id);
@@ -62,9 +164,14 @@ fn source_crud_reloads_from_disk() {
 fn invalid_sources_preserve_existing_file() {
     let directory = TempDir::new().unwrap();
     let config = directory.path();
-    let saved =
-        add_third_party_source(config, "Saved", "https://example.test", AuthType::Yggdrasil)
-            .unwrap();
+    let saved = add_third_party_source(
+        config,
+        "Saved",
+        "https://example.test",
+        AuthType::Yggdrasil,
+        None,
+    )
+    .unwrap();
     let path = config.join("login-sources.json");
     let before = fs::read(&path).unwrap();
     for url in [
@@ -75,13 +182,13 @@ fn invalid_sources_preserve_existing_file() {
         "https://example.test/#fragment",
     ] {
         assert_eq!(
-            add_third_party_source(config, "Name", url, AuthType::Yggdrasil),
+            add_third_party_source(config, "Name", url, AuthType::Yggdrasil, None),
             Err(Error::InvalidInput),
             "{url}"
         );
     }
     assert_eq!(
-        update_third_party_source(config, &saved.id, Some(" "), None),
+        update_third_party_source(config, &saved.id, Some(" "), None, None),
         Err(Error::InvalidInput)
     );
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -93,7 +200,13 @@ fn invalid_sources_preserve_existing_file() {
     fs::write(&path, &invalid_file).unwrap();
     assert_eq!(list_third_party_sources(config), Err(Error::InvalidStore));
     assert_eq!(
-        add_third_party_source(config, "Name", "https://example.test", AuthType::OAuth),
+        add_third_party_source(
+            config,
+            "Name",
+            "https://example.test",
+            AuthType::OAuth,
+            None
+        ),
         Err(Error::InvalidStore)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), invalid_file);
@@ -113,6 +226,7 @@ fn concurrent_source_updates_are_serialized() {
                     "Example",
                     "https://example.test",
                     AuthType::Yggdrasil,
+                    None,
                 )
                 .unwrap()
             });

@@ -18,6 +18,8 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 Yggdrasil 与 OAuth 设备码登录的后端模块已实现，尚未接入命令注册。当前契约与 SDK 方法表仍为 72 项。[后端实现与接入清单](dcg/2026-12-09-third-party-login-backend.md)
 
+OAuth 来源可以在本地 `login-sources.json` 中保存可选的 `clientId`、`scope`、`deviceCodePath` 和 `tokenPath`。登录调用可以逐字段覆盖预设。存储格式兼容原有的 `schemaVersion: 1` 文件。[预设字段与默认行为](dcg/2026-12-09-third-party-login-backend.md)
+
 ## 当前演示能力限制
 
 OptiFine、LiteLoader 等加载器的安装和启动、MUA 登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
