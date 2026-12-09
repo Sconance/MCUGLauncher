@@ -14,6 +14,10 @@
 
 DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可读来源；TypeScript 通过生成文件消费 Schema，Rust 通过 Typify 在编译期生成类型，本文档只描述命令语义。
 
+## 通用第三方登录
+
+Yggdrasil 与 OAuth 设备码登录的后端模块已实现，尚未接入命令注册。当前契约与 SDK 方法表仍为 72 项。[后端实现与接入清单](dcg/2026-12-09-third-party-login-backend.md)
+
 ## 当前演示能力限制
 
 OptiFine、LiteLoader 等加载器的安装和启动、MUA 登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
