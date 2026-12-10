@@ -9,9 +9,9 @@ import type {
 export const readAvatar = (options?: { accountId?: string; refresh?: boolean }) =>
   call<AvatarInfo>("read_avatar", options);
 
-/** 读取当前或指定微软账号的披风 PNG data URL；无披风时返回 null。 */
-export const readCape = (options?: { accountId?: string; refresh?: boolean }) =>
-  call<string | null>("read_cape", options);
+/** 读取当前或指定账号的披风图片地址。 */
+export const readCape = (accountId?: string, refresh?: boolean) =>
+  call<string | null>("read_cape", { accountId, refresh });
 
 /** 将皮肤 PNG data URL 保存到用户指定的本地路径。 */
 export const exportSkin = (path: string, dataUrl: string) =>

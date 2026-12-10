@@ -387,7 +387,7 @@ export default function AccountPage() {
       const updated = await accounts.readAvatar({ accountId: account.id, refresh: true });
       const updatedCape =
         account.kind === "microsoft"
-          ? await accounts.readCape({ accountId: account.id }).catch(() => null)
+          ? await accounts.readCape(account.id).catch(() => null)
           : null;
       storeAccountAvatar(account.id, updated);
       if (account.id === activeAccount?.id) {
@@ -414,7 +414,7 @@ export default function AccountPage() {
       const [latest, cape] = await Promise.all([
         accounts.readAvatar({ accountId: account.id }),
         account.kind === "microsoft"
-          ? accounts.readCape({ accountId: account.id }).catch(() => null)
+          ? accounts.readCape(account.id).catch(() => null)
           : Promise.resolve(null),
       ]);
       storeAccountAvatar(account.id, latest);
@@ -686,9 +686,9 @@ export default function AccountPage() {
                         </label>
                         <AppInput
                           id="offline-account-name"
-                          placeholder="请输入账户名"
+                          placeholder="1–16 位英文字母、数字或下划线"
                           value={offlinePlayer}
-                          maxLength={32}
+                          maxLength={16}
                           autoFocus
                           onChange={(event) => setOfflinePlayer(event.target.value)}
                           onKeyDown={(event) => {

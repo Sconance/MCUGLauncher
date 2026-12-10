@@ -9,6 +9,7 @@ use super::{EVENT_AVATAR, emit, generated_id};
 use crate::{
     core::avatar::{self, SkinSaveError},
     core::microsoft::{self, Session},
+    core::skin_export,
     demo::StateResource,
     model::{ApiError, AvatarInfo, LoginSessionInfo, ResourceKeyInfo, SavedInfo},
     state::Backend,
@@ -35,51 +36,49 @@ pub async fn read_avatar(
     .unwrap_or_else(|_| avatar::fallback_avatar("", "offline"))
 }
 
-/// 读取当前或指定微软账号的披风 data URL；无披风或非正版账号返回 `None`。
+/// 查询指定账号或当前账号的披风。
 #[tauri::command]
 pub async fn read_cape(
     app: AppHandle,
     account_id: Option<String>,
     refresh: Option<bool>,
-) -> Option<String> {
-    let handle = app.clone();
-    let force_refresh = refresh.unwrap_or(false);
+) -> Result<Option<String>, ApiError> {
     tauri::async_runtime::spawn_blocking(move || {
-        handle
-            .state::<Backend>()
-            .resolve_cape(account_id.as_deref(), force_refresh)
+        app.state::<Backend>()
+            .resolve_cape(account_id.as_deref(), refresh.unwrap_or(false))
     })
     .await
-    .unwrap_or(None)
+    .map_err(|_| internal_error("读取披风的后台任务意外结束。"))?
 }
 
-/// 将皮肤 PNG data URL 导出保存到用户指定的本地路径。
+/// 将 PNG 皮肤导出到用户指定的文件。
 #[tauri::command]
-pub async fn export_skin(path: String, data_url: String) -> Result<String, ApiError> {
-    let trimmed = path.trim().to_string();
-    if trimmed.is_empty() {
-        return Err(ApiError::validation(
-            "保存路径不能为空。",
-            "path",
-            "请选择有效的保存位置。",
-        ));
-    }
+pub async fn export_skin(
+    app: AppHandle,
+    path: std::path::PathBuf,
+    data_url: String,
+) -> Result<String, ApiError> {
+    let config_dir = app.state::<Backend>().config_dir().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        avatar::export_skin_data_url(Path::new(&trimmed), &data_url).map_err(|error| match error {
-            SkinSaveError::Validation { message, detail } => {
-                ApiError::validation(message, "dataUrl", detail)
-            }
-            SkinSaveError::Io { message, retryable } => ApiError {
-                code: "IO_ERROR".into(),
-                message,
-                retryable,
-                field_errors: HashMap::new(),
-            },
-        })
+        skin_export::export(&path, &data_url, &config_dir)
     })
     .await
-    .map_err(|_| internal_error("导出皮肤任务意外结束。"))??;
-    Ok("皮肤已保存到本地。".into())
+    .map_err(|_| internal_error("导出皮肤的后台任务意外结束。"))?
+    .map_err(|error| match error {
+        skin_export::Error::Data(message) => {
+            ApiError::validation("皮肤数据无效。", "dataUrl", message)
+        }
+        skin_export::Error::Path(message) => {
+            ApiError::validation("导出路径无效。", "path", message)
+        }
+        skin_export::Error::Io(error) => ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法导出皮肤：{error}"),
+            retryable: true,
+            field_errors: Default::default(),
+        },
+    })?;
+    Ok("皮肤已导出。".into())
 }
 
 /// 创建设备码会话并启动后台授权轮询。
@@ -131,39 +130,6 @@ pub async fn start_login(
     .map_err(|_| internal_error("微软登录后台任务意外结束。"))?
 }
 
-/// 新建并选中一个离线账号。
-#[tauri::command]
-pub fn add_offline_account(
-    app: AppHandle,
-    backend: State<'_, Backend>,
-    player: String,
-) -> Result<SavedInfo, ApiError> {
-    let id = generated_id("offline");
-    let created_id = {
-        let mut data = backend.data.lock().unwrap();
-        backend.add_offline_account(&mut data, id, player)?
-    };
-    let avatar_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let avatar = avatar_app.state::<Backend>().resolve_current_avatar();
-        emit(&avatar_app, EVENT_AVATAR, avatar);
-    });
-    Ok(SavedInfo::changed(
-        "离线账号已添加并选中。",
-        vec![
-            ResourceKeyInfo {
-                kind: "overview".into(),
-                instance_id: None,
-            },
-            ResourceKeyInfo {
-                kind: "accounts".into(),
-                instance_id: None,
-            },
-        ],
-        vec![created_id],
-    ))
-}
-
 /// 按稳定 ID 切换当前账号。
 #[tauri::command]
 pub fn select_account(
@@ -193,6 +159,24 @@ pub fn select_account(
             },
         ],
         vec![account_id],
+    ))
+}
+
+/// 创建本机离线账号。
+#[tauri::command]
+pub fn add_offline_account(
+    backend: State<'_, Backend>,
+    player: String,
+) -> Result<SavedInfo, ApiError> {
+    let mut data = backend.data.lock().unwrap();
+    let id = backend.add_offline_account(&mut data, &player)?;
+    Ok(SavedInfo::changed(
+        "离线账号已创建。",
+        vec![ResourceKeyInfo {
+            kind: "accounts".into(),
+            instance_id: None,
+        }],
+        vec![id],
     ))
 }
 

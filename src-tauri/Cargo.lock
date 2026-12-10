@@ -2337,6 +2337,7 @@ dependencies = [
  "keyring",
  "libc",
  "md5",
+ "png",
  "regex",
  "reqwest",
  "semver",

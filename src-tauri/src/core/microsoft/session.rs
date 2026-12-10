@@ -130,7 +130,7 @@ impl Session {
             .ok_or_else(|| Error::invalid_response("Microsoft OAuth"))?;
         let minecraft = xbox::exchange(client, &tokens.access_token, &|| self.check_active())?;
         self.check_active()?;
-        let profile = xbox::profile(client, &minecraft)?;
+        let profile = xbox::profile(client, &minecraft.access_token)?;
         let account = AccountRecord::new(profile.id, profile.name)?;
         Ok(Some(Login {
             account,

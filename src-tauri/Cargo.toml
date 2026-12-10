@@ -44,6 +44,7 @@ keyring = { version = "3", features = ["async-secret-service", "async-io", "cryp
 
 [dependencies]
 base64 = "0.23"
+png = "0.18"
 dom_query = "0.28"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

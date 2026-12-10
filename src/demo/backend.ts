@@ -154,18 +154,6 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       return null as T;
     case "export_skin":
       return "演示模式：已模拟保存皮肤到本地。" as T;
-    case "add_offline_account": {
-      const player = text(args, "player").trim();
-      if (!player) throw new DemoApiError("请填写离线账号名称。", "VALIDATION_ERROR", false);
-      const id = `offline-demo-${Date.now()}`;
-      state.accounts.push({ id, kind: "offline", player, status: "ready" });
-      state.overview = { ...state.overview, activeAccountId: id };
-      state.avatar = { image: "/MCUGLogo.svg", label: "离线账号 · 本地启动", fallback: true, account: "offline", player };
-      return saved("离线账号已添加并选中。", [
-        { kind: "overview", instanceId: null },
-        { kind: "accounts", instanceId: null },
-      ]) as T;
-    }
     case "get_system_info": {
       const info: SystemInfo = {
         app: "0.22.3 (demo)",
@@ -211,10 +199,33 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
         { kind: "avatar", instanceId: null },
       ]) as T;
     }
+    case "add_offline_account": {
+      const player = text(args, "player");
+      if (player.length < 1 || player.length > 16 || /[^A-Za-z0-9_]/.test(player)) {
+        throw new DemoApiError("离线名称须为 1–16 位英文字母、数字或下划线。", "VALIDATION_ERROR");
+      }
+      if (state.accounts.some((item) => item.player === player)) {
+        throw new DemoApiError("已存在同名账号。", "CONFLICT");
+      }
+      const id = `offline:demo:${player}`;
+      state.accounts.push({ id, kind: "offline", player, status: "ready" });
+      return saved("离线账号已创建。", [{ kind: "accounts", instanceId: null }], [id]) as T;
+    }
     case "forget_account": {
       const accountId = text(args, "accountId");
+      if (!state.accounts.some((item) => item.id === accountId)) {
+        throw new DemoApiError("可移除的账号不存在。", "NOT_FOUND");
+      }
       state.accounts = state.accounts.filter((item) => item.id !== accountId);
-      return saved("已移除账号", [{ kind: "accounts", instanceId: null }]) as T;
+      if (state.overview.activeAccountId === accountId) {
+        state.overview = { ...state.overview, activeAccountId: null };
+        state.avatar = { ...state.avatar, account: "", player: "", label: "", image: "", fallback: true };
+      }
+      return saved("已移除账号", [
+        { kind: "accounts", instanceId: null },
+        { kind: "overview", instanceId: null },
+        { kind: "avatar", instanceId: null },
+      ], [accountId]) as T;
     }
     case "save_settings": {
       const patch = (args?.patch ?? {}) as Record<string, unknown>;

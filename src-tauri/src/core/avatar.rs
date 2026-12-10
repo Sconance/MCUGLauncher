@@ -27,7 +27,7 @@ use crate::model::AvatarInfo;
 pub const FALLBACK_AVATAR: &str = "/MCUGLogo.svg";
 
 /// 离线皮肤文件体积上限（2 MB）。
-const MAX_SKIN_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_SKIN_BYTES: usize = 2 * 1024 * 1024;
 
 /// 微软正版皮肤缓存有效期（6 小时内复用本地缓存，避免重复请求 Mojang）。
 const MICROSOFT_SKIN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -252,30 +252,13 @@ impl AvatarCache {
         }
     }
 
-    /// 读取微软正版账号的披风 data URL；无披风或非微软账号时返回 `None`。
-    pub fn resolve_cape(
-        &self,
-        account_kind: &str,
-        account_id: Option<&str>,
-        data_dir: Option<&Path>,
-        force_refresh: bool,
-    ) -> Option<String> {
-        if account_kind != "microsoft" {
-            return None;
-        }
-        let uuid = account_id.and_then(extract_microsoft_uuid)?;
-        if !force_refresh
-            && let Some(cached) = self.microsoft.lock().unwrap().get(uuid).cloned()
-            && cached.fetched_at.elapsed() < MICROSOFT_SKIN_TTL
-        {
-            return cached.cape_data_url;
-        }
-        // 复用 resolve_microsoft 完成缓存读取或远程拉取，避免重复请求 Mojang。
-        let _ = self.resolve_microsoft("", uuid, data_dir, force_refresh);
+    pub(crate) fn cached_cape(&self, account_id: &str) -> Option<String> {
+        let uuid = extract_microsoft_uuid(account_id)?;
         self.microsoft
             .lock()
             .unwrap()
             .get(uuid)
+            .filter(|cached| cached.fetched_at.elapsed() < MICROSOFT_SKIN_TTL)
             .and_then(|cached| cached.cape_data_url.clone())
     }
 
@@ -500,31 +483,6 @@ fn read_validated_png_data_url(path: &Path) -> Option<String> {
         return None;
     }
     Some(encode_png_data_url(&bytes))
-}
-
-/// 将前端传入的 PNG data URL 解码校验后写入用户选择的本地路径。
-pub fn export_skin_data_url(destination: &Path, data_url: &str) -> Result<(), SkinSaveError> {
-    let encoded = data_url
-        .trim()
-        .strip_prefix("data:image/png;base64,")
-        .ok_or_else(|| SkinSaveError::Validation {
-            message: "皮肤数据不是有效的 PNG 编码。".into(),
-            detail: "仅支持导出 PNG 格式的皮肤图像。".into(),
-        })?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|_| SkinSaveError::Validation {
-            message: "皮肤数据解码失败。".into(),
-            detail: "Base64 内容无效。".into(),
-        })?;
-    if !is_valid_png_bytes(&bytes) {
-        return Err(SkinSaveError::Validation {
-            message: "皮肤数据不是合法的 PNG 文件。".into(),
-            detail: "文件头校验未通过或超过 2 MB。".into(),
-        });
-    }
-    write_skin_atomically(destination, &bytes)
-        .map_err(|error| io_save_error("无法保存皮肤到本地", error))
 }
 
 fn is_fresh_disk_skin(path: &Path, ttl: Duration) -> bool {

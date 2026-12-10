@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::Error;
 use crate::model::AccountInfo;
 
-const FILE_NAME: &str = "microsoft-accounts.json";
+use crate::core::game_launch::offline_profile;
+
+const FILE_NAME: &str = "accounts.json";
+const LEGACY_FILE_NAME: &str = "microsoft-accounts.json";
 const PREFIX: &str = "microsoft:";
 const SERVICE: &str = "com.mcug.launcher.microsoft";
 
@@ -25,6 +28,16 @@ pub(crate) struct AccountRecord {
 }
 
 impl AccountRecord {
+    pub fn offline(player: &str) -> io::Result<Self> {
+        let profile = offline_profile(player)?;
+        Ok(Self {
+            id: format!("offline:{}", profile.uuid),
+            kind: "offline".into(),
+            player: profile.name,
+            uuid: profile.uuid,
+        })
+    }
+
     pub(super) fn new(uuid: String, player: String) -> Result<Self, Error> {
         if uuid.len() != 32
             || !uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -59,13 +72,46 @@ pub(crate) fn uuid(account: &AccountInfo) -> Result<&str, Error> {
 }
 
 pub(crate) fn load_accounts(directory: &Path) -> io::Result<Vec<AccountRecord>> {
-    match fs::read(directory.join(FILE_NAME)) {
+    read_accounts(directory.join(FILE_NAME)).map(|records| records.unwrap_or_default())
+}
+
+pub(crate) fn initialize_accounts(
+    directory: &Path,
+) -> io::Result<(Vec<AccountRecord>, Option<String>)> {
+    let current = read_accounts(directory.join(FILE_NAME))?;
+    let missing = current.is_none();
+    let mut records = match current {
+        Some(records) => records,
+        None => read_accounts(directory.join(LEGACY_FILE_NAME))?.unwrap_or_default(),
+    };
+    let mut created_default_id = None;
+    if !records.iter().any(|record| record.kind == "offline") {
+        let account = AccountRecord::offline("LocalPlayer")?;
+        created_default_id = Some(account.id.clone());
+        records.insert(0, account);
+    }
+    if missing || created_default_id.is_some() {
+        AccountsWrite::stage(directory, &records)
+            .and_then(|staged| staged.commit(directory))
+            .map_err(|error| io::Error::other(error.message))?;
+    }
+    Ok((records, created_default_id))
+}
+
+fn read_accounts(path: std::path::PathBuf) -> io::Result<Option<Vec<AccountRecord>>> {
+    match fs::read(path) {
         Ok(bytes) => {
             let records: Vec<AccountRecord> = serde_json::from_slice(&bytes)?;
             let mut ids = std::collections::HashSet::new();
             for record in &records {
-                let expected = AccountRecord::new(record.uuid.clone(), record.player.clone())
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.message))?;
+                let expected = if record.kind == "offline" {
+                    AccountRecord::offline(&record.player)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                } else {
+                    AccountRecord::new(record.uuid.clone(), record.player.clone()).map_err(
+                        |error| io::Error::new(io::ErrorKind::InvalidData, error.message),
+                    )?
+                };
                 if expected.id != record.id
                     || expected.uuid != record.uuid
                     || expected.kind != record.kind
@@ -73,13 +119,13 @@ pub(crate) fn load_accounts(directory: &Path) -> io::Result<Vec<AccountRecord>> 
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "微软账号列表存在无效或重复记录。",
+                        "账号列表存在无效或重复记录。",
                     ));
                 }
             }
-            Ok(records)
+            Ok(Some(records))
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -101,14 +147,14 @@ impl AccountsWrite {
 
         write(directory, accounts)
             .map(Self)
-            .map_err(|_| Error::storage("无法写入微软账号列表。"))
+            .map_err(|_| Error::storage("无法写入账号列表。"))
     }
 
     pub fn commit(self, directory: &Path) -> Result<(), Error> {
         self.0
             .persist(directory.join(FILE_NAME))
             .map(|_| ())
-            .map_err(|_| Error::storage("无法替换微软账号列表。"))
+            .map_err(|_| Error::storage("无法替换账号列表。"))
     }
 }
 

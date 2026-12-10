@@ -149,6 +149,18 @@ pub(crate) fn resolve_profile(
     })
 }
 
+pub(crate) fn fetch_cape(
+    store: &CredentialStore,
+    account: &crate::model::AccountInfo,
+) -> Result<Option<String>, Error> {
+    let player = resolve_profile(store, account)?;
+    let profile = xbox::profile(&client()?, &player.access_token)?;
+    if !profile.id.eq_ignore_ascii_case(&player.uuid) {
+        return Err(Error::invalid_response("Minecraft 角色"));
+    }
+    Ok(profile.active_cape())
+}
+
 fn cached_or_refresh(
     store: &CredentialStore,
     id: &str,
