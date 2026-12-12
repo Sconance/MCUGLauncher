@@ -1,3 +1,4 @@
+import type { ThirdPartySourceInput } from "@mcugl/frontpack-sdk";
 import { call } from "../invoke";
 import type {
   AvatarInfo,
@@ -22,6 +23,9 @@ export const startLogin = (provider: "microsoft" | "mua", account?: string, pass
   call<LoginSessionInfo>("start_login", { provider, account, password });
 
 /** 查询登录会话的当前阶段。 */
+export const startThirdPartyLogin = (source: ThirdPartySourceInput, account?: string, password?: string) =>
+  call<LoginSessionInfo>("start_third_party_login", { source, account, password });
+
 export const getLoginSession = (authSessionId: string) =>
   call<LoginSessionInfo>("get_login_session", { authSessionId });
 

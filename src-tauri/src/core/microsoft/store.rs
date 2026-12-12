@@ -25,6 +25,8 @@ pub(crate) struct AccountRecord {
     pub kind: String,
     pub player: String,
     pub uuid: String,
+    #[serde(default, rename = "sourceId", skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
 }
 
 impl AccountRecord {
@@ -35,6 +37,7 @@ impl AccountRecord {
             kind: "offline".into(),
             player: profile.name,
             uuid: profile.uuid,
+            source_id: None,
         })
     }
 
@@ -51,6 +54,29 @@ impl AccountRecord {
             kind: "microsoft".into(),
             player,
             uuid,
+            source_id: None,
+        })
+    }
+
+    pub fn external(source_id: &str, uuid: &str, player: &str) -> Result<Self, Error> {
+        if source_id.len() != 64
+            || !source_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || player.trim().is_empty()
+        {
+            return Err(Error::invalid_response("external profile"));
+        }
+        let uuid = uuid::Uuid::parse_str(uuid)
+            .map_err(|_| Error::invalid_response("external profile"))?
+            .simple()
+            .to_string();
+        Ok(Self {
+            id: format!("external:{source_id}:{uuid}"),
+            kind: "external".into(),
+            player: player.into(),
+            uuid,
+            source_id: Some(source_id.into()),
         })
     }
 
@@ -107,6 +133,13 @@ fn read_accounts(path: std::path::PathBuf) -> io::Result<Option<Vec<AccountRecor
                 let expected = if record.kind == "offline" {
                     AccountRecord::offline(&record.player)
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                } else if record.kind == "external" {
+                    AccountRecord::external(
+                        record.source_id.as_deref().unwrap_or_default(),
+                        &record.uuid,
+                        &record.player,
+                    )
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.message))?
                 } else {
                     AccountRecord::new(record.uuid.clone(), record.player.clone()).map_err(
                         |error| io::Error::new(io::ErrorKind::InvalidData, error.message),
@@ -275,6 +308,29 @@ impl CredentialStore {
                         Error::storage("账号列表保存失败，且无法恢复微软凭据，请重新登录。")
                     })?;
             }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn update_external(
+        &self,
+        id: &str,
+        secret: Option<&[u8]>,
+        commit: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let entry = self.entry(id, "external")?;
+        let previous = self.read(id, "external")?;
+        let write = |value: Option<&[u8]>| match value {
+            Some(secret) => entry.set_secret(secret).map_err(|_| keyring_error()),
+            None => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(keyring_error()),
+            },
+        };
+        write(secret)?;
+        if let Err(error) = commit() {
+            write(previous.as_deref())?;
             return Err(error);
         }
         Ok(())

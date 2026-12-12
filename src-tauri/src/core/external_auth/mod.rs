@@ -3,7 +3,11 @@
 
 pub(crate) mod commands;
 pub(crate) mod oauth;
+mod public_url;
+pub(crate) mod session;
 mod store;
+
+pub(crate) use public_url::{normalized_public_root, public_client, validate_authorization_url};
 pub(crate) mod yggdrasil;
 
 use std::time::Duration;
@@ -47,6 +51,8 @@ pub(crate) struct ProfileProperty {
     pub signature: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Tokens {
     pub access_token: String,
     pub client_token: Option<String>,

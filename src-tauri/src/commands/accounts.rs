@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager, State};
 use super::{EVENT_AVATAR, emit, generated_id};
 use crate::{
     core::avatar::{self, SkinSaveError},
+    core::external_auth::session::ExternalSession,
     core::microsoft::{self, Session},
     core::skin_export,
     demo::StateResource,
@@ -105,7 +106,7 @@ pub async fn start_login(
         {
             let mut sessions = backend.login_sessions.lock().unwrap();
             sessions.retain(|_, session| session.retain());
-            sessions.insert(id.clone(), session);
+            sessions.insert(id.clone(), LoginSession::Microsoft(session));
         }
         let worker_app = app.clone();
         if std::thread::Builder::new()
@@ -278,7 +279,10 @@ pub fn get_login_session(
     auth_session_id: String,
 ) -> Result<LoginSessionInfo, ApiError> {
     let session = find_session(&backend, &auth_session_id)?;
-    Ok(session_info(&auth_session_id, session.status()))
+    Ok(match session {
+        LoginSession::Microsoft(session) => session_info(&auth_session_id, session.status()),
+        LoginSession::External(session) => session.status(),
+    })
 }
 
 /// Microsoft 只有一个 Java 档案，重复选择该档案时返回已完成状态。
@@ -288,7 +292,10 @@ pub fn select_login_profile(
     auth_session_id: String,
     profile_id: Option<String>,
 ) -> Result<LoginSessionInfo, ApiError> {
-    let status = find_session(&backend, &auth_session_id)?.status();
+    let status = match find_session(&backend, &auth_session_id)? {
+        LoginSession::Microsoft(session) => session.status(),
+        LoginSession::External(session) => return session.select(profile_id.as_deref()),
+    };
     if let microsoft::Status::Succeeded(account_id) = &status {
         if profile_id
             .as_deref()
@@ -316,10 +323,28 @@ pub fn cancel_login(
     auth_session_id: String,
 ) -> Result<LoginSessionInfo, ApiError> {
     let session = find_session(&backend, &auth_session_id)?;
-    Ok(session_info(&auth_session_id, session.cancel()))
+    Ok(match session {
+        LoginSession::Microsoft(session) => session_info(&auth_session_id, session.cancel()),
+        LoginSession::External(session) => session.cancel(),
+    })
 }
 
-fn find_session(backend: &Backend, id: &str) -> Result<Arc<Session>, ApiError> {
+#[derive(Clone)]
+pub(crate) enum LoginSession {
+    Microsoft(Arc<Session>),
+    External(Arc<ExternalSession>),
+}
+
+impl LoginSession {
+    pub fn retain(&self) -> bool {
+        match self {
+            Self::Microsoft(session) => session.retain(),
+            Self::External(session) => session.retain(),
+        }
+    }
+}
+
+fn find_session(backend: &Backend, id: &str) -> Result<LoginSession, ApiError> {
     backend
         .login_sessions
         .lock()
@@ -334,7 +359,7 @@ fn find_session(backend: &Backend, id: &str) -> Result<Arc<Session>, ApiError> {
         })
 }
 
-fn session_info(id: &str, status: microsoft::Status) -> LoginSessionInfo {
+pub(crate) fn session_info(id: &str, status: microsoft::Status) -> LoginSessionInfo {
     let auth_session_id = id.into();
     match status {
         microsoft::Status::Awaiting { url, user_code } => LoginSessionInfo::Variant0 {

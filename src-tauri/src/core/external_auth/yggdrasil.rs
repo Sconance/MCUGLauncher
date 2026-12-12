@@ -19,6 +19,10 @@ impl Yggdrasil {
         })
     }
 
+    pub fn with_client(root: String, client: Client) -> Self {
+        Self { root, client }
+    }
+
     pub async fn authenticate(
         &self,
         username: &str,

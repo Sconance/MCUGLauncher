@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter};
 pub mod accounts;
 pub mod community;
 pub mod content;
+pub(crate) mod external_login;
 pub mod frontends;
 pub(crate) mod instance_mods;
 pub mod instances;

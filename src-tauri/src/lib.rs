@@ -798,6 +798,7 @@ pub fn run() {
             commands::accounts::read_cape,
             commands::accounts::export_skin,
             commands::accounts::start_login,
+            commands::external_login::start_third_party_login,
             commands::accounts::get_login_session,
             commands::accounts::select_login_profile,
             commands::accounts::cancel_login,

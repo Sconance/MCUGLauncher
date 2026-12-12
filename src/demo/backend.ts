@@ -34,6 +34,17 @@ export class DemoApiError extends Error {
 }
 
 const state: DemoState = createDemoState();
+const externalSessions = new Map<string, LoginSessionInfo>();
+
+function finishExternalDemoLogin(authSessionId: string, player: string): LoginSessionInfo {
+  const accountId = 'external-demo:' + player;
+  if (!state.accounts.some((account) => account.id === accountId)) {
+    state.accounts.push({ id: accountId, kind: "external", player, status: "ready" });
+  }
+  const session = { state: "succeeded", authSessionId, accountId } as const;
+  externalSessions.set(authSessionId, session);
+  return session;
+}
 
 const latency = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -327,6 +338,18 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       return server as T;
     }
 
+    case "start_third_party_login": {
+      const authSessionId = nextId("external-auth");
+      const source = args?.source as { authType?: string } | undefined;
+      const session: LoginSessionInfo = source?.authType === "oauth"
+        ? { state: "awaitingAuthorization", authSessionId, authorizationUrl: "https://example.com/", userCode: "DEMO-CODE" }
+        : { state: "awaitingProfile", authSessionId, profiles: [
+            { id: "demo-steve", name: "Steve_CN" },
+            { id: "demo-alex", name: "Alex_Demo" },
+          ] };
+      externalSessions.set(authSessionId, session);
+      return session as T;
+    }
     case "start_login":
       return {
         state: "awaitingProfile",
@@ -337,14 +360,31 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
         ],
       } as LoginSessionInfo as T;
     case "get_login_session":
-    case "select_login_profile":
-      return {
+    case "select_login_profile": {
+      const authSessionId = text(args, "authSessionId");
+      const session = externalSessions.get(authSessionId);
+      if (session?.state === "awaitingAuthorization") {
+        return finishExternalDemoLogin(authSessionId, "OAuth_Demo") as T;
+      }
+      if (session?.state === "awaitingProfile" && command === "select_login_profile") {
+        const profiles = session.profiles as { id: string; name: string }[];
+        const profile = profiles.find((item) => item.id === text(args, "profileId"));
+        if (profile) return finishExternalDemoLogin(authSessionId, profile.name) as T;
+      }
+      return (session ?? {
         state: "succeeded",
-        authSessionId: text(args, "authSessionId") || "auth-demo",
+        authSessionId: authSessionId || "auth-demo",
         accountId: state.accounts[0]?.id ?? "account-demo",
-      } as LoginSessionInfo as T;
-    case "cancel_login":
-      return { state: "cancelled", authSessionId: text(args, "authSessionId") || "auth-demo" } as LoginSessionInfo as T;
+      }) as T;
+    }
+    case "cancel_login": {
+      const authSessionId = text(args, "authSessionId") || "auth-demo";
+      const existing = externalSessions.get(authSessionId);
+      if (existing?.state === "succeeded") return existing as T;
+      const session: LoginSessionInfo = { state: "cancelled", authSessionId };
+      if (existing) externalSessions.set(authSessionId, session);
+      return session as T;
+    }
 
     case "scan_java": {
       const java: JavaInfo[] = [

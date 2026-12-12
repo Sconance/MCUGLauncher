@@ -34,6 +34,7 @@ pub const METHODS: &[&str] = &[
     "read_cape",
     "export_skin",
     "start_login",
+    "start_third_party_login",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
@@ -231,7 +232,7 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 72);
+        assert_eq!(METHODS.len(), 73);
         assert!(
             METHODS.windows(4).any(
                 |methods| methods == ["read_avatar", "read_cape", "export_skin", "start_login"]

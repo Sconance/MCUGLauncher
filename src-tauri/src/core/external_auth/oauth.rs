@@ -62,6 +62,14 @@ pub(super) enum TokenResponse {
 
 impl OAuth {
     pub fn new(source: &ThirdPartySource, options: OAuthOptions) -> Result<Self, Error> {
+        Self::with_client(source, options, client()?)
+    }
+
+    pub fn with_client(
+        source: &ThirdPartySource,
+        options: OAuthOptions,
+        client: Client,
+    ) -> Result<Self, Error> {
         let root = &source.api_url;
         let preset = &source.preset;
         let client_id = options
@@ -70,7 +78,7 @@ impl OAuth {
             .or(preset.client_id.as_deref())
             .ok_or(Error::InvalidInput)?;
         Ok(Self {
-            client: client()?,
+            client,
             client_id: nonempty_trimmed(client_id)?,
             scope: options.scope.or_else(|| preset.scope.clone()),
             device_endpoint: endpoint(
@@ -260,6 +268,10 @@ pub(super) fn parse_token(
         refresh_token: Option<String>,
         expires_in: Option<u64>,
         scope: Option<String>,
+        #[serde(default, alias = "selected_profile")]
+        selected_profile: Option<super::Profile>,
+        #[serde(default, alias = "available_profiles")]
+        available_profiles: Vec<super::Profile>,
     }
 
     if status == 400 && previous_refresh.is_none() {
@@ -290,8 +302,8 @@ pub(super) fn parse_token(
             scope: token.scope,
             client_token: None,
         },
-        selected_profile: None,
-        available_profiles: Vec::new(),
+        selected_profile: token.selected_profile,
+        available_profiles: token.available_profiles,
     })))
 }
 
@@ -342,6 +354,21 @@ mod tests {
         assert_eq!(oauth.scope.as_deref(), Some("profile"));
         assert_eq!(oauth.device_endpoint.path(), "/base/device");
         assert_eq!(oauth.token_endpoint.path(), "/base/token");
+    }
+
+    #[test]
+    fn device_token_can_carry_a_minecraft_profile() {
+        let TokenResponse::Authorized(result) = parse_token(
+            200,
+            br#"{"access_token":"oauth-token","token_type":"Bearer","selected_profile":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"OAuthPlayer"}}"#,
+            None,
+        ).unwrap() else {
+            panic!("expected authorized device token");
+        };
+        assert!(matches!(
+            super::super::session::login_profiles(*result),
+            Ok(super::super::session::LoginProfiles::Selected(profile, _)) if profile.name == "OAuthPlayer"
+        ));
     }
 
     #[test]

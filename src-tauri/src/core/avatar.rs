@@ -350,6 +350,7 @@ pub fn fallback_avatar(player: &str, account_kind: &str) -> AvatarInfo {
     let label = match account_kind {
         "microsoft" => "正版账号 · 在线验证",
         "mua" => "MUA 账号 · 外置登录",
+        "external" => "外置登录账号",
         _ => "离线账号 · 本地启动",
     };
     AvatarInfo {
