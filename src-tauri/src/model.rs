@@ -6,6 +6,9 @@
 pub use crate::schema_dto::generated::accounts::AccountInfo;
 pub use crate::schema_dto::generated::accounts::AvatarInfo;
 pub use crate::schema_dto::generated::accounts::LoginSessionInfo;
+pub(crate) use crate::schema_dto::generated::accounts::{
+    LoginSourceAuthType, LoginSourceInfo, SourcePresetInput,
+};
 pub use crate::schema_dto::generated::common::ResourceSnapshot;
 pub use crate::schema_dto::generated::common::{ApiError, ResourceKeyInfo, SavedInfo};
 pub use crate::schema_dto::generated::content::{

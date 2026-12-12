@@ -1,6 +1,5 @@
-//! Integration must register these operations in lib.rs and kernel.rs METHODS,
-//! and synchronize the SDK and buildtool. These functions use a caller-provided
-//! configuration directory and device sessions are owned by the caller.
+//! Operations over a caller-provided configuration directory.
+//! Device sessions are owned by the caller.
 
 use std::path::Path;
 

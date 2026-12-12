@@ -16,7 +16,7 @@ DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可�
 
 ## 通用第三方登录
 
-Yggdrasil 与 OAuth 设备码登录的后端模块已实现，尚未接入命令注册。当前契约与 SDK 方法表仍为 72 项。[后端实现与接入清单](dcg/2026-12-09-third-party-login-backend.md)
+Yggdrasil 密码登录与 OAuth 设备码登录已接入桌面账号登录。登录成功后可使用保存的外置账号启动游戏。[登录后端实现](dcg/2026-12-09-third-party-login-backend.md) · [外置账号启动实现](dcg/2026-12-12-external-login-launch.md)
 
 OAuth 来源可以在本地 `login-sources.json` 中保存可选的 `clientId`、`scope`、`deviceCodePath` 和 `tokenPath`。登录调用可以逐字段覆盖预设。存储格式兼容原有的 `schemaVersion: 1` 文件。[预设字段与默认行为](dcg/2026-12-09-third-party-login-backend.md)
 
@@ -64,8 +64,12 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线和微软账号。提交后返回会话与准备任务 ID |
+| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线、微软和外置账号。提交后返回会话与准备任务 ID |
 | `launch_to_server` | `instanceId`, `accountId`, `serverAddress` | `LaunchAcceptedInfo` | 按指定服务器地址直连启动实例，临时覆盖该次启动的目标服务器地址 |
+
+两种启动命令均从所选外置账号的本地记录读取 `apiUrl`，并从系统凭据库读取 access token。后端使用账号的角色名和 UUID 构造游戏参数，`user_type` 为 `mojang`。旧记录缺少 `apiUrl` 时，启动请求返回 `AUTH_REQUIRED`，提示“请重新登录该外置账号”。缺少有效格式的凭据时，准备任务报认证错误。启动前直接使用已保存的令牌，令牌是否仍可用由游戏连接认证服务时判定。
+
+准备任务校验 `<config_dir>/authlib-injector/authlib-injector-1.2.7.jar`。缓存缺失或校验失败时从官方 GitHub Release 下载，校验 344,477 字节的文件大小与发布摘要 SHA-256，随后通过同目录临时文件原子替换。请求超时为 30 秒，最多读取预期长度加 1 字节。失败消息提供本地缓存路径和手动放置提示。后端在 classpath 前传入单个 JVM 参数 `-javaagent:<JAR 绝对路径>=<apiUrl>`。[官方发布资产](https://github.com/yushijinhun/authlib-injector/releases/expanded_assets/v1.2.7)
 
 ### 服务器
 
@@ -97,7 +101,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 设备码阶段返回 `authSessionId`、`authorizationUrl` 和 `userCode`。浏览器打开 `authorizationUrl`，需要时粘贴 `userCode`。后端按 Microsoft 提供的间隔轮询，`slow_down` 后增加五秒。授权后自动完成 Xbox 和 Minecraft 认证、检查权益并保存 Java 档案，返回 `succeeded { authSessionId, accountId }`。授权拒绝和认证错误返回 `failed` 与结构化错误，设备码失效返回 `expired`。会话存在于内存，进程重启会清除。只要取消先于账号保存，正在途中的网络请求就不会导致迟到的账号写入。当前账号通过 `select_account` 切换。
 
-与 `mcuglauncher.conf.json` 同目录的 `accounts.json` 保存账号记录数组。每条记录包含 `id`、`kind`（`offline` 或 `microsoft`）、`player`、`uuid`。账号列表通过同目录临时文件原子替换。启动时仅在新文件缺失时迁移旧 `microsoft-accounts.json`，保留旧文件和微软账号 ID。若列表没有离线账号，启动时创建并保存 `LocalPlayer`。当前选择由配置中的 `activeAccountId` 保存，旧版默认离线账号的选择会迁移到新的 `LocalPlayer` ID。
+与 `mcuglauncher.conf.json` 同目录的 `accounts.json` 保存账号记录数组。每条记录包含 `id`、`kind`（`offline`、`microsoft` 或 `external`）、`player`、`uuid`。外置账号还保存规范化后的 `apiUrl` 和它的 SHA-256 `sourceId`，令牌保存在系统凭据库。账号列表通过同目录临时文件原子替换。启动时仅在新文件缺失时迁移旧 `microsoft-accounts.json`，保留旧文件和微软账号 ID。若列表没有离线账号，启动时创建并保存 `LocalPlayer`。当前选择由配置中的 `activeAccountId` 保存，旧版默认离线账号的选择会迁移到新的 `LocalPlayer` ID。
 
 离线用户名须为 1–16 位 ASCII 字母、数字或下划线，使用与离线启动相同的校验。非法名称返回 `VALIDATION_ERROR`，列表已有同名（区分大小写）或同 UUID 的账号则返回 `CONFLICT`。ID 使用 `offline:<uuid>`，UUID 由 `OfflinePlayer:<player>` 派生。创建后可通过 `select_account` 选用。
 

@@ -6,6 +6,10 @@
  */
 
 /**
+ * LoginSourceAuthType：通过 Tauri 命令在前后端之间传输的数据对象。
+ */
+export type LoginSourceAuthType = "yggdrasil" | "oauth";
+/**
  * LoginSessionInfo：通过 Tauri 命令在前后端之间传输的数据对象。
  */
 export type LoginSessionInfo =
@@ -40,6 +44,9 @@ export interface LauncherDTO {
   ResourceKeyInfo?: ResourceKeyInfo;
   SavedInfo?: SavedInfo;
   ResourceSnapshot?: ResourceSnapshot;
+  LoginSourceAuthType?: LoginSourceAuthType;
+  SourcePresetInput?: SourcePresetInput;
+  LoginSourceInfo?: LoginSourceInfo;
   AccountInfo?: AccountInfo;
   MuaProfileInfo?: MuaProfileInfo;
   LoginSessionInfo?: LoginSessionInfo;
@@ -166,6 +173,64 @@ export interface ResourceSnapshot {
   data: {
     [k: string]: unknown;
   };
+}
+/**
+ * SourcePresetInput：通过 Tauri 命令在前后端之间传输的数据对象。
+ */
+export interface SourcePresetInput {
+  /**
+   * clientId 字段。
+   */
+  clientId?: string;
+  /**
+   * scope 字段。
+   */
+  scope?: string;
+  /**
+   * deviceCodePath 字段。
+   */
+  deviceCodePath?: string;
+  /**
+   * tokenPath 字段。
+   */
+  tokenPath?: string;
+}
+/**
+ * LoginSourceInfo：通过 Tauri 命令在前后端之间传输的数据对象。
+ */
+export interface LoginSourceInfo {
+  /**
+   * id 字段。
+   */
+  id: string;
+  /**
+   * name 字段。
+   */
+  name: string;
+  /**
+   * apiUrl 字段。
+   */
+  apiUrl: string;
+  /**
+   * LoginSourceAuthType：通过 Tauri 命令在前后端之间传输的数据对象。
+   */
+  authType: "yggdrasil" | "oauth";
+  /**
+   * clientId 字段。
+   */
+  clientId?: string;
+  /**
+   * scope 字段。
+   */
+  scope?: string;
+  /**
+   * deviceCodePath 字段。
+   */
+  deviceCodePath?: string;
+  /**
+   * tokenPath 字段。
+   */
+  tokenPath?: string;
 }
 /**
  * AccountInfo：通过 Tauri 命令在前后端之间传输的数据对象。

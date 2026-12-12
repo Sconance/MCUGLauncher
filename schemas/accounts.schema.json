@@ -124,6 +124,82 @@
       "additionalProperties": false,
       "description": "ResourceSnapshot：通过 Tauri 命令在前后端之间传输的数据对象。"
     },
+    "LoginSourceAuthType": {
+      "type": "string",
+      "enum": [
+        "yggdrasil",
+        "oauth"
+      ],
+      "description": "LoginSourceAuthType：通过 Tauri 命令在前后端之间传输的数据对象。"
+    },
+    "SourcePresetInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "clientId 字段。"
+        },
+        "scope": {
+          "type": "string",
+          "description": "scope 字段。"
+        },
+        "deviceCodePath": {
+          "type": "string",
+          "description": "deviceCodePath 字段。"
+        },
+        "tokenPath": {
+          "type": "string",
+          "description": "tokenPath 字段。"
+        }
+      },
+      "description": "SourcePresetInput：通过 Tauri 命令在前后端之间传输的数据对象。"
+    },
+    "LoginSourceInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "apiUrl",
+        "authType"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "id 字段。"
+        },
+        "name": {
+          "type": "string",
+          "description": "name 字段。"
+        },
+        "apiUrl": {
+          "type": "string",
+          "description": "apiUrl 字段。"
+        },
+        "authType": {
+          "$ref": "#/$defs/LoginSourceAuthType",
+          "description": "authType 字段。"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "clientId 字段。"
+        },
+        "scope": {
+          "type": "string",
+          "description": "scope 字段。"
+        },
+        "deviceCodePath": {
+          "type": "string",
+          "description": "deviceCodePath 字段。"
+        },
+        "tokenPath": {
+          "type": "string",
+          "description": "tokenPath 字段。"
+        }
+      },
+      "description": "LoginSourceInfo：通过 Tauri 命令在前后端之间传输的数据对象。"
+    },
     "AccountInfo": {
       "type": "object",
       "required": [
