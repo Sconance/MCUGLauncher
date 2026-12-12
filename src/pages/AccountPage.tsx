@@ -29,6 +29,7 @@ import {
   loadAccountAvatar,
   setCachedAccountAvatar,
 } from "../utils/accountAvatarCache";
+import LoginSourceManager, { type LoginSourceLibrary } from "./LoginSourceManager";
 import "./AccountPage.css";
 
 type AccountSource = "all" | "microsoft" | "offline" | "external";
@@ -86,8 +87,15 @@ export default function AccountPage() {
   const [offlineBusy, setOfflineBusy] = useState(false);
   const [externalAccount, setExternalAccount] = useState("");
   const [externalPassword, setExternalPassword] = useState("");
-  const [loginSourceId, setLoginSourceId] = useState(LOGIN_SOURCES[0].id);
-  const loginSource = LOGIN_SOURCES.find((item) => item.id === loginSourceId) ?? LOGIN_SOURCES[0];
+  const [loginSourceId, setLoginSourceId] = useState("");
+  const [sourceLibrary, setSourceLibrary] = useState<LoginSourceLibrary>({ status: "loading" });
+  const [sourceLoadVersion, setSourceLoadVersion] = useState(0);
+  const [manageSourcesOpen, setManageSourcesOpen] = useState(false);
+  const usesPresetSources = sourceLibrary.status === "ready" && sourceLibrary.sources.length === 0;
+  const loginSources = sourceLibrary.status === "ready"
+    ? (usesPresetSources ? LOGIN_SOURCES : sourceLibrary.sources)
+    : [];
+  const loginSource = loginSources.find((item) => item.id === loginSourceId) ?? loginSources[0];
   const [profiles, setProfiles] = useState<LoginProfile[]>([]);
   const [selectingProfile, setSelectingProfile] = useState(false);
   const [deviceCode, setDeviceCode] = useState<DeviceCode | null>(null);
@@ -105,6 +113,25 @@ export default function AccountPage() {
     loading: boolean;
   } | null>(null);
   const attempt = useRef<LoginAttempt | null>(null);
+
+  const reloadLoginSources = () => {
+    setSourceLibrary({ status: "loading" });
+    setSourceLoadVersion((version) => version + 1);
+  };
+
+  useEffect(() => {
+    if (!addOpen || addTab !== "external") return;
+    let cancelled = false;
+    void accounts.listLoginSources().then(
+      (sources) => {
+        if (!cancelled) setSourceLibrary({ status: "ready", sources });
+      },
+      (error: unknown) => {
+        if (!cancelled) setSourceLibrary({ status: "error", message: errorText(error) });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [addOpen, addTab, sourceLoadVersion]);
 
   const storeAccountAvatar = (accountId: string, info: AvatarInfo) => {
     setCachedAccountAvatar(accountId, info);
@@ -171,6 +198,8 @@ export default function AccountPage() {
   const openAdd = () => {
     setModalStatus("");
     setOfflinePlayer("");
+    setExternalAccount("");
+    setSourceLibrary({ status: "loading" });
     setAddTab(source === "all" ? "offline" : source);
     setAddOpen(true);
   };
@@ -233,7 +262,9 @@ export default function AccountPage() {
   const login = async (mode: LoginAttempt["source"], close: () => void) => {
     if (attempt.current) return;
     const external = mode === "external";
-    const usesPassword = external && loginSource.authType === "yggdrasil";
+    const externalSource = external ? loginSource : undefined;
+    if (external && !externalSource) return;
+    const usesPassword = externalSource?.authType === "yggdrasil";
     if (usesPassword && (!externalAccount.trim() || !externalPassword)) {
       setModalStatus("请填写账号和密码。");
       return;
@@ -243,10 +274,13 @@ export default function AccountPage() {
     setLoginBusy(true);
     setModalStatus(external ? (usesPassword ? "正在验证外置账号…" : "正在申请设备码…") : "正在向微软申请设备码…");
     try {
-      const { id: _id, ...sourceInput } = loginSource;
-      const request = external
-        ? accounts.startThirdPartyLogin(sourceInput, usesPassword ? externalAccount.trim() : undefined, usesPassword ? externalPassword : undefined)
-        : accounts.startLogin("microsoft");
+      let request: Promise<LoginSessionInfo>;
+      if (externalSource) {
+        const { id: _id, ...sourceInput } = externalSource;
+        request = accounts.startThirdPartyLogin(sourceInput, usesPassword ? externalAccount.trim() : undefined, usesPassword ? externalPassword : undefined);
+      } else {
+        request = accounts.startLogin("microsoft");
+      }
       if (usesPassword) setExternalPassword("");
       let session = await request;
       const sessionId = session.authSessionId;
@@ -640,7 +674,7 @@ export default function AccountPage() {
         }}
       </SplitPage>
 
-      {addOpen ? (
+      {addOpen && !manageSourcesOpen ? (
         <Modal width={460} onClose={closeAdd}>
           {(close) => (
             <div className="account-add-modal">
@@ -719,6 +753,11 @@ export default function AccountPage() {
                           className={`account-add-tab${addTab === tab.key ? " is-active" : ""}`}
                           disabled={loginBusy}
                           onClick={() => {
+                            if (tab.key === "external" && addTab !== "external") {
+                              setSourceLibrary({ status: "loading" });
+                              setExternalAccount("");
+                              setExternalPassword("");
+                            }
                             setAddTab(tab.key);
                             setModalStatus("");
                           }}
@@ -783,22 +822,50 @@ export default function AccountPage() {
 
                   {addTab === "external" ? (
                     <section className="account-add-panel" role="tabpanel">
-                      <label className="account-add-label" htmlFor="external-login-source">登录来源</label>
-                      <AppSelect
-                        id="external-login-source"
-                        aria-label="登录来源"
-                        value={loginSourceId}
-                        disabled={loginBusy}
-                        onChange={(event) => {
-                          setLoginSourceId(event.target.value);
-                          setExternalAccount("");
-                          setExternalPassword("");
-                          setModalStatus("");
-                        }}
-                      >
-                        {LOGIN_SOURCES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                      </AppSelect>
-                      {loginSource.authType === "yggdrasil" ? (
+                      <div className="account-add-head">
+                        <label className="account-add-label" htmlFor={loginSource ? "external-login-source" : undefined}>登录来源</label>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={loginBusy}
+                          onClick={() => {
+                            setExternalAccount("");
+                            setExternalPassword("");
+                            setModalStatus("");
+                            setManageSourcesOpen(true);
+                          }}
+                        >
+                          管理来源
+                        </button>
+                      </div>
+                      {sourceLibrary.status === "loading" ? <p className="muted" role="status">正在读取登录来源…</p> : null}
+                      {sourceLibrary.status === "error" ? (
+                        <>
+                          <p className="status" role="alert">无法读取登录来源：{sourceLibrary.message}</p>
+                          <div className="account-add-actions">
+                            <button type="button" className="btn ghost" onClick={reloadLoginSources}>重试</button>
+                          </div>
+                        </>
+                      ) : null}
+                      {loginSource ? (
+                        <AppSelect
+                          id="external-login-source"
+                          aria-label="登录来源"
+                          value={loginSource.id}
+                          disabled={loginBusy}
+                          onChange={(event) => {
+                            setLoginSourceId(event.target.value);
+                            setExternalAccount("");
+                            setExternalPassword("");
+                            setModalStatus("");
+                          }}
+                        >
+                          {loginSources.map((item) => (
+                            <option key={item.id} value={item.id}>{item.name}{usesPresetSources ? "（预置）" : ""}</option>
+                          ))}
+                        </AppSelect>
+                      ) : null}
+                      {loginSource?.authType === "yggdrasil" ? (
                         <>
                           <AppInput
                             aria-label="外置账号"
@@ -823,10 +890,10 @@ export default function AccountPage() {
                         <button
                           type="button"
                           className="btn primary"
-                          disabled={loginBusy}
+                          disabled={loginBusy || !loginSource}
                           onClick={() => void login("external", close)}
                         >
-                          {loginSource.authType === "oauth" ? "获取设备码" : "登录"}
+                          {loginSource?.authType === "oauth" ? "获取设备码" : "登录"}
                         </button>
                       </div>
                     </section>
@@ -838,6 +905,14 @@ export default function AccountPage() {
             </div>
           )}
         </Modal>
+      ) : null}
+
+      {manageSourcesOpen ? (
+        <LoginSourceManager
+          library={sourceLibrary}
+          onReload={reloadLoginSources}
+          onClose={() => setManageSourcesOpen(false)}
+        />
       ) : null}
 
       {deleteTarget ? (

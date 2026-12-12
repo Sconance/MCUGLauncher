@@ -19,11 +19,14 @@ interface ModalProps {
   onClose: () => void;
   /** 点遮罩关闭：默认不关，只有 Esc / 按钮能关 */
   dismissOnOverlay?: boolean;
+  dismissOnEscape?: boolean;
   width?: number;
 }
 
 /** 居中弹层：Esc 关闭，遮罩拦截点击，对应原 Avalonia 的覆盖页；进出都带淡入淡出。 */
-export default function Modal({ title, children, footer, onClose, dismissOnOverlay = false, width }: ModalProps) {
+export default function Modal({
+  title, children, footer, onClose, dismissOnOverlay = false, dismissOnEscape = true, width,
+}: ModalProps) {
   const [leaving, setLeaving] = useState(false);
   const timer = useRef<number | null>(null);
   /** onClose 常是内联箭头函数，用 ref 兜住，保证 requestClose 稳定 */
@@ -41,12 +44,13 @@ export default function Modal({ title, children, footer, onClose, dismissOnOverl
   }, []);
 
   useEffect(() => {
+    if (!dismissOnEscape) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose]);
+  }, [dismissOnEscape, requestClose]);
 
   // 只在卸载时清计时器：不能跟着 requestClose 清理，否则父组件重渲染会打断淡出
   useEffect(
