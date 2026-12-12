@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 
 pub(crate) mod commands;
+pub(crate) mod injector;
+pub(crate) mod launch;
 pub(crate) mod oauth;
 mod public_url;
 pub(crate) mod session;
@@ -15,6 +17,7 @@ use std::time::Duration;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub(crate) use super::microsoft::store::source_id;
 pub(crate) use store::{AuthType, SourcePresetInput, ThirdPartySource};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,7 +54,7 @@ pub(crate) struct ProfileProperty {
     pub signature: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Tokens {
     pub access_token: String,

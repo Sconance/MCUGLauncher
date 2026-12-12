@@ -1,7 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, async_runtime};
 use tokio::sync::oneshot;
 
@@ -14,7 +13,7 @@ use crate::{
             oauth::{DeviceSession, OAuth, OAuthOptions, Poll},
             public_client,
             session::{self, ExternalSession, LoginProfiles},
-            validate_authorization_url,
+            source_id, validate_authorization_url,
             yggdrasil::Yggdrasil,
         },
         microsoft::Status,
@@ -47,7 +46,7 @@ pub(crate) async fn start_third_party_login(
     }
     let id = generated_id("external-auth");
     let source = ThirdPartySource {
-        id: format!("{:x}", Sha256::digest(api_url.as_bytes())),
+        id: source_id(&api_url),
         name: name.into(),
         api_url,
         auth_type: source.auth_type,
@@ -63,7 +62,7 @@ pub(crate) async fn start_third_party_login(
             let password = password
                 .as_deref()
                 .ok_or_else(|| login_error(Error::InvalidInput))?;
-            let yggdrasil = Yggdrasil::with_client(source.api_url, client);
+            let yggdrasil = Yggdrasil::with_client(source.api_url.clone(), client);
             let client_token = uuid::Uuid::new_v4().simple().to_string();
             let result = yggdrasil
                 .authenticate(account, password, &client_token)
@@ -81,7 +80,7 @@ pub(crate) async fn start_third_party_login(
                     };
                     let worker_app = app.clone();
                     let status = async_runtime::spawn_blocking(move || {
-                        save(&worker_app, &source.id, &profile, &tokens)
+                        save(&worker_app, &source, &profile, &tokens)
                     })
                     .await
                     .map_err(|_| login_error(Error::Storage))?;
@@ -99,7 +98,7 @@ pub(crate) async fn start_third_party_login(
                     run_worker(external, session::timeout(), async move {
                         let profile = choose(profiles, receiver).await?;
                         let (profile, tokens) = bind_profile(&yggdrasil, &profile, &tokens).await?;
-                        persist(app, worker, source.id, profile, tokens).await
+                        persist(app, worker, source, profile, tokens).await
                     });
                     Ok(initial)
                 }
@@ -134,7 +133,7 @@ pub(crate) async fn start_third_party_login(
                         (choose(profiles, receiver).await?, tokens)
                     }
                 };
-                persist(app, worker, source.id, profile, tokens).await
+                persist(app, worker, source, profile, tokens).await
             });
             Ok(initial)
         }
@@ -222,19 +221,19 @@ async fn poll_device(device: &mut DeviceSession) -> Result<LoginResult, Error> {
 async fn persist(
     app: AppHandle,
     session: Arc<ExternalSession>,
-    source_id: String,
+    source: ThirdPartySource,
     profile: Profile,
     tokens: Tokens,
 ) -> Result<(), Error> {
     async_runtime::spawn_blocking(move || {
-        session.complete(|| save(&app, &source_id, &profile, &tokens))
+        session.complete(|| save(&app, &source, &profile, &tokens))
     })
     .await
     .map_err(|_| Error::Storage)
 }
 
-fn save(app: &AppHandle, source_id: &str, profile: &Profile, tokens: &Tokens) -> Status {
-    match session::account(source_id, profile).and_then(|account| {
+fn save(app: &AppHandle, source: &ThirdPartySource, profile: &Profile, tokens: &Tokens) -> Status {
+    match session::account(source, profile).and_then(|account| {
         app.state::<Backend>()
             .save_external_account(account, tokens)
     }) {

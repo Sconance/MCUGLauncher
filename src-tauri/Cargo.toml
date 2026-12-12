@@ -66,6 +66,8 @@ zip = { version = "4", default-features = false, features = ["deflate"] }
 time = { version = "0.3", features = ["formatting"] }
 typify = "0.10.0-alpha.3"
 
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

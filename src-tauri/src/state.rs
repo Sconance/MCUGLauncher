@@ -348,7 +348,7 @@ impl Backend {
         Ok(())
     }
 
-    fn account_records(&self) -> Result<Vec<AccountRecord>, ApiError> {
+    pub(crate) fn account_records(&self) -> Result<Vec<AccountRecord>, ApiError> {
         store::load_accounts(&self.config_dir)
             .map_err(|_| (&microsoft::Error::storage("无法读取账号列表。")).into())
     }
@@ -774,6 +774,7 @@ mod tests {
             player: "Player".into(),
             uuid,
             source_id: None,
+            api_url: None,
         };
         fs::remove_file(directory.join("accounts.json")).unwrap();
         let legacy = directory.join("microsoft-accounts.json");

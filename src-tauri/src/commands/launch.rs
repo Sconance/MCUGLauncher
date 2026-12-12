@@ -17,12 +17,14 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use super::generated_id;
 use crate::{
     core::{
+        external_auth::{injector, launch as external_launch},
         game_launch::{
             LaunchLog, LaunchOptions, PlayerProfile, diagnose_crash_log, offline_profile,
             prepare_launch,
         },
         launch_profile::VersionProfile,
         microsoft,
+        microsoft::store::AccountRecord,
     },
     demo::StateResource,
     launch_options,
@@ -48,6 +50,7 @@ struct LaunchRequest {
 enum LaunchPlayer {
     Offline(PlayerProfile),
     Microsoft(AccountInfo),
+    External(AccountRecord),
 }
 
 #[tauri::command]
@@ -175,6 +178,14 @@ fn start_launch(
         })?)
     } else if account.kind == "microsoft" {
         LaunchPlayer::Microsoft(account.clone())
+    } else if account.kind == "external" {
+        let record = backend
+            .account_records()?
+            .into_iter()
+            .find(|record| record.id == account_id)
+            .ok_or_else(|| api_error("NOT_FOUND", "所选外置账号不存在。"))?;
+        external_launch::api_url(&record).map_err(|error| ApiError::from(&error))?;
+        LaunchPlayer::External(record)
     } else {
         return Err(api_error("UNSUPPORTED", "当前账号的在线启动尚未接入。"));
     };
@@ -314,8 +325,26 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
                 launch_phase(&backend, &request.task_id, "authenticating")?;
                 online.insert(resolve_online_profile(&backend, account)?)
             }
+            LaunchPlayer::External(account) => {
+                launch_phase(&backend, &request.task_id, "authenticating")?;
+                online.insert(
+                    external_launch::resolve_profile(&backend.credentials, account)
+                        .map_err(io::Error::other)?,
+                )
+            }
         };
         launch_phase(&backend, &request.task_id, "preparingFiles")?;
+        let java_agent = if let LaunchPlayer::External(account) = &request.player {
+            let url = external_launch::api_url(account).map_err(io::Error::other)?;
+            let client = reqwest::blocking::Client::builder()
+                .https_only(true)
+                .build()
+                .map_err(io::Error::other)?;
+            let jar = injector::ensure_jar(backend.config_dir(), &client)?;
+            Some(injector::java_agent_argument(&jar, url))
+        } else {
+            None
+        };
         prepare_launch(
             &version,
             LaunchOptions {
@@ -324,6 +353,7 @@ fn run_game(app: &AppHandle, request: LaunchRequest) {
                 natives_fallback_dir: Some(&natives_fallback),
                 java: &java,
                 player,
+                java_agent,
                 ram_mb: request.settings.ram_mb.clamp(512, 65536) as u32,
                 width: request.settings.width.clamp(640, 7680) as u32,
                 height: request.settings.height.clamp(480, 4320) as u32,

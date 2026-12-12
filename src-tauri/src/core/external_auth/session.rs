@@ -5,7 +5,7 @@ use std::{
 
 use tokio::sync::{Notify, oneshot};
 
-use super::{Error, LoginResult, Profile, Tokens};
+use super::{Error, LoginResult, Profile, ThirdPartySource, Tokens};
 use crate::{
     core::microsoft::store::AccountRecord,
     model::{ApiError, LoginSessionInfo},
@@ -183,15 +183,27 @@ pub(crate) fn login_profiles(result: LoginResult) -> Result<LoginProfiles, Error
     Ok(LoginProfiles::Selected(profile, tokens))
 }
 
-pub(crate) fn account(source_id: &str, profile: &Profile) -> Result<AccountRecord, ApiError> {
-    AccountRecord::external(source_id, &profile.id, &profile.name).map_err(|e| ApiError::from(&e))
+pub(crate) fn account(
+    source: &ThirdPartySource,
+    profile: &Profile,
+) -> Result<AccountRecord, ApiError> {
+    AccountRecord::external(
+        &source.id,
+        &profile.id,
+        &profile.name,
+        Some(&source.api_url),
+    )
+    .map_err(|e| ApiError::from(&e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        core::microsoft::{Status as LoginStatus, store},
+        core::{
+            external_auth::{AuthType, normalized_public_root, source_id},
+            microsoft::{Status as LoginStatus, store},
+        },
         state::Backend,
     };
 
@@ -236,8 +248,25 @@ mod tests {
             Ok(directory.path().join("game"))
         })
         .unwrap();
-        let source_id = "a".repeat(64);
-        let record = AccountRecord::external(&source_id, PROFILE_ID, "Steve").unwrap();
+        let input_url = "https://Example.COM.:443/api///";
+        let api_url = normalized_public_root(input_url).unwrap();
+        let source = ThirdPartySource {
+            id: source_id(input_url),
+            name: "Example".into(),
+            api_url,
+            auth_type: AuthType::OAuth,
+            preset: Default::default(),
+        };
+        assert_eq!(source.id, source_id(&source.api_url));
+        let record = account(
+            &source,
+            &Profile {
+                id: PROFILE_ID.into(),
+                name: "Steve".into(),
+                properties: Vec::new(),
+            },
+        )
+        .unwrap();
         let session = ExternalSession::authorization(
             "auth".into(),
             "https://example.com/".into(),
@@ -262,11 +291,9 @@ mod tests {
             .persist_external_account(record.clone(), |staged| staged.commit(directory.path()))
             .unwrap();
         let stored = store::load_accounts(directory.path()).unwrap();
-        assert!(
-            stored
-                .iter()
-                .any(|item| item.id == record.id && item.source_id.as_deref() == Some(&source_id))
-        );
+        let stored = stored.iter().find(|item| item.id == record.id).unwrap();
+        assert_eq!(stored.source_id.as_deref(), Some(source.id.as_str()));
+        assert_eq!(stored.api_url.as_deref(), Some("https://example.com/api"));
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(directory.path().join("accounts.json")).unwrap())
                 .unwrap();
@@ -278,6 +305,7 @@ mod tests {
             .unwrap();
         assert_eq!(external["player"], "Steve");
         assert_eq!(external["uuid"], PROFILE_ID);
-        assert_eq!(external.as_object().unwrap().len(), 5);
+        assert_eq!(external["apiUrl"], "https://example.com/api");
+        assert_eq!(external.as_object().unwrap().len(), 6);
     }
 }
