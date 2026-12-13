@@ -215,7 +215,10 @@ mod tests {
                 |methods| methods == ["read_avatar", "read_cape", "export_skin", "start_login"]
             )
         );
-        assert_eq!(UNSUPPORTED.len(), 3);
+        assert_eq!(
+            UNSUPPORTED,
+            ["check_updates", "preview_updates", "apply_updates"]
+        );
         assert!(METHODS.contains(&"save_launch_options"));
         assert!(!UNSUPPORTED.contains(&"save_launch_options"));
     }

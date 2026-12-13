@@ -399,6 +399,14 @@ mod tests {
         backend
             .select_instance(&mut backend.data.lock().unwrap(), &id)
             .unwrap();
+        let guard = backend.begin_file_change().unwrap();
+        assert_eq!(preview(&backend, &id).unwrap_err().code, "BUSY");
+        drop(guard);
+        launch_options::save(&config, id.clone(), None, Some("自定义名称")).unwrap();
+        assert_eq!(
+            open().data.lock().unwrap().state.instances[0].display_name,
+            "自定义名称"
+        );
         let plan = preview(&backend, &id).unwrap();
         assert!(plan.shared);
         uninstall(&backend, &plan.plan_id, |_| false).unwrap();
@@ -424,6 +432,7 @@ mod tests {
         let plan = preview(&backend, &id).unwrap();
         uninstall(&backend, &plan.plan_id, |_| true).unwrap();
         assert!(!dir.exists());
+        assert!(!launch_options::names(&config).contains_key(&id));
         assert!(game.join("saves").is_dir());
         let trash = fs::read_dir(game.join(".mcugl-trash"))
             .unwrap()
