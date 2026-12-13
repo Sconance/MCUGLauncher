@@ -143,6 +143,7 @@ fn start_launch(
     account_id: String,
     server: Option<&str>,
 ) -> Result<LaunchAcceptedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let instance = data
         .state

@@ -84,6 +84,7 @@ pub fn save_settings(
     patch: AppSettingsPatch,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if let Some(ram) = patch.ram
         && !(512..=65536).contains(&ram)
     {
@@ -195,6 +196,7 @@ pub fn remove_game_root(
     root: String,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     remove_registered_root(&backend, root, expected_revision)
 }
 

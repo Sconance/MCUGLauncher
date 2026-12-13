@@ -260,6 +260,7 @@ fn submit_install(
     backend: State<'_, Backend>,
     request: VersionInstall,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let version_id = request.profile();
     let (kind, title) = match &request {
         VersionInstall::Vanilla {

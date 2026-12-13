@@ -17,6 +17,7 @@ pub(crate) mod instance_mods;
 pub mod instances;
 pub mod kernel;
 pub mod launch;
+mod maintenance;
 pub(crate) mod mod_download;
 pub(crate) mod modrinth_pack;
 pub mod path_picker;

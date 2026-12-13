@@ -39,7 +39,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
 
   useEffect(() => {
     if (!active) return;
-    void listSaveBackupsCommand().then(setBackups);
+    void listSaveBackupsCommand().then(setBackups).catch((error: unknown) => say("maintenance:saves", String(error)));
     void getSystemInfoCommand().then((info) => {
       setSysInfo(info);
       setDiagnostics(formatDiagnostics(info));
@@ -87,7 +87,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
         title={
           <>
             存档保护
-            <SettingHint tip="备份保存到数据目录的 backups 文件夹" />
+            <SettingHint tip="备份保存到数据目录的 backups 文件夹，恢复时同名世界将另存为副本" />
           </>
         }
       >
@@ -95,7 +95,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
           title="存档备份"
           control={
             <div className="setting-control">
-              <button type="button" className="btn primary" onClick={() => void backupSaves()}>
+              <button type="button" className="btn primary" onClick={() => void backupSaves().catch((error: unknown) => say("maintenance:saves", String(error)))}>
                 立即备份
               </button>
               <button
@@ -112,7 +112,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
             </div>
           }
         >
-          <span className="setting-subtitle">备份保存到数据目录的 backups 文件夹</span>
+          <span className="setting-subtitle">备份保存到数据目录的 backups 文件夹，恢复时同名世界将另存为副本</span>
         </SettingRow>
         <div className="stack settings-list">
           {backups.length === 0 ? (
@@ -126,7 +126,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
                     key={world}
                     type="button"
                     className="btn ghost settings-self-start"
-                    onClick={() => void restoreSave(backup.id, world)}
+                    onClick={() => void restoreSave(backup.id, world).catch((error: unknown) => say("maintenance:saves", String(error)))}
                   >
                     恢复为 {world}
                   </button>

@@ -21,6 +21,7 @@ use crate::{
 /// 后端运行时状态和启动器设置的保存位置。
 pub struct Backend {
     pub data: Mutex<Data>,
+    maintenance: Mutex<()>,
     pub(crate) avatar_cache: AvatarCache,
     pub(crate) java_cache: Arc<JavaCache>,
     pub(crate) mod_downloads: Mutex<ModDownloadState>,
@@ -41,6 +42,16 @@ fn load_list<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> io::Resu
 }
 
 impl Backend {
+    // 先取得维护锁，再取 data。大文件复制期间仍允许前端查询状态。
+    pub(crate) fn begin_file_change(&self) -> Result<std::sync::MutexGuard<'_, ()>, ApiError> {
+        self.maintenance.try_lock().map_err(|_| ApiError {
+            code: "BUSY".into(),
+            message: "正在维护本地文件，请稍后重试。".into(),
+            retryable: true,
+            field_errors: Default::default(),
+        })
+    }
+
     pub(crate) fn save_list<T: serde::Serialize>(
         &self,
         name: &str,
@@ -119,6 +130,7 @@ impl Backend {
         data.replace_instance_catalog(catalog);
         Ok(Self {
             data: Mutex::new(data),
+            maintenance: Mutex::new(()),
             avatar_cache: AvatarCache::default(),
             java_cache: Arc::new(JavaCache::default()),
             mod_downloads: Mutex::default(),

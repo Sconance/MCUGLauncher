@@ -136,6 +136,7 @@ pub fn confirm_pack(
     name: String,
     directory: String,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if !safe_component(&name) {
         return Err(ApiError::validation(
             "无法导入整合包。",

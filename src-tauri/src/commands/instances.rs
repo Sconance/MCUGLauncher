@@ -129,6 +129,7 @@ pub fn save_launch_options(
     settings: LaunchSettings,
     inherit: Option<bool>,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if instance_id.trim().is_empty() {
         return Err(ApiError::validation(
             "请选择实例。",

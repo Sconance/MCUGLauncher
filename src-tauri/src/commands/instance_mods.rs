@@ -133,6 +133,7 @@ pub fn toggle_mod(
     mod_id: String,
     enabled: bool,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let root = game_dir(&data, &instance_id)?;
     let (id, changed) = instance_mods::toggle(&root, &mod_id, enabled)
@@ -157,6 +158,7 @@ pub fn delete_mod(
     instance_id: String,
     mod_id: String,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let root = game_dir(&data, &instance_id)?;
     instance_mods::delete(&root, &mod_id).map_err(|failure| file_error("modId", failure))?;
