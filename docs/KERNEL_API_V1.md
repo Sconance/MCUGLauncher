@@ -66,7 +66,8 @@
     "get_overview": true,
     "save_settings": true,
     "launch_game": true,
-    "read_log": false
+    "read_log": true,
+    "check_updates": false
   },
   "limits": { "planTtlSeconds": 600 },
   "frontend": {
