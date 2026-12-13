@@ -2,7 +2,7 @@
 
 > 本文记录当前 V2 接口，是前后端实现的基准。设计原则与迁移验收记录见 [BACKEND_V2.md](BACKEND_V2.md)。
 
-前端只通过 `@tauri-apps/api/core` 的 `invoke` 调用后端：**所有读取与写入都是命令**。前端不依赖事件推送；需要刷新时由页面在命令返回后调用对应的查询命令。事件仅作为后端可选的通知能力保留。
+前端通过 `src/api/commands/` 和 `@mcugl/frontpack-sdk` 调用后端。**所有读取与写入都是命令**。前端不依赖事件推送；需要刷新时由页面在命令返回后调用对应的查询命令。事件仅作为后端可选的通知能力保留。
 
 本文档是唯一的契约清单：改动命令名、参数或事件时必须同步修改本文档、`src/api/commands/*.ts` 与 `src/types/launcher.ts`。
 
@@ -14,11 +14,11 @@
 
 DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可读来源；TypeScript 通过生成文件消费 Schema，Rust 通过 Typify 在编译期生成类型，本文档只描述命令语义。
 
-## 当前演示能力限制
+## 桌面内核能力限制
 
 OptiFine、LiteLoader 等加载器的安装和启动、MUA 登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
 
-任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
+任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。任务队列仅在内存中保存，重启重置。
 
 `TaskInfo` 包含 `kind`、可空 `instanceId`、`status`、`phase`、可空结构化 `progress`、`allowedActions`、可空 `error/result` 以及 UTC RFC3339 的 `createdAt/updatedAt`。未知总量使用 `progress.total = null`，前端显示不确定进度，不伪造百分比。
 
@@ -109,7 +109,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | `test_data_source` | `name`, `url` | `TestResultInfo` | 测试数据源 |
 | `reset_window` | — | `SavedInfo` | 恢复默认窗口尺寸 |
 | `open_folder` | `kind` | `SavedInfo` | 打开目录（`root`/`config`/`saves`/`version`） |
-| `read_log` | — | `string` | 读取启动器日志 |
+| `read_log` | — | `string` | 桌面端暂时返回 `UNSUPPORTED`，游戏进程日志另存于 `game-logs/` |
 | `get_system_info` | — | `SystemInfoInfo` | `os` 为二进制的目标操作系统标识，`data` 为实际的启动器配置目录 |
 | `verify_key` | `role`, `key` | `KeyResultInfo` | 校验社区/管理员密钥 |
 
@@ -176,8 +176,8 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | `clone_instance` | `instanceId`, `displayName`, `saves?`, `servers?` | `SavedInfo` | 克隆实例 |
 | `export_instance` | `instanceId`, `path`, `servers?`, `saves?` | `SavedInfo` | 导出整合包 |
 | `check_updates` | `instanceId` | `ContentUpdatesInfo` | 检查内容更新 |
-| `preview_updates` | `checkId`, `projects?` | `ContentUpdatePreviewInfo` | 生成更新计划；演示后端返回 `UNSUPPORTED` |
-| `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；演示后端返回 `UNSUPPORTED` |
+| `preview_updates` | `checkId`, `projects?` | `ContentUpdatePreviewInfo` | 生成更新计划；桌面端返回 `UNSUPPORTED` |
+| `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；桌面端返回 `UNSUPPORTED` |
 | `toggle_mod` | `instanceId`, `modId`, `enabled` | `SavedInfo` | 按扫描返回的模组 ID 在 `.jar` 与 `.jar.disabled` 之间重命名，返回刷新键和操作后 ID |
 | `delete_mod` | `instanceId`, `modId` | `SavedInfo` | 删除磁盘文件，返回刷新键和已删除的 ID |
 | `read_launch_options` | `instanceId`, `requestId?` | `LaunchOptionsInfo` | 返回实例覆盖或当前全局默认值。继承时 `inherited=true` |
@@ -209,11 +209,11 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | `launcher://community` | `CommunityData` | 社区内容刷新或推荐被修改 |
 | `launcher://avatar` | `AvatarInfo` | 账号切换或皮肤变更 |
 
-## 4. 内核重写指引
+## 4. 内核与演示模式
 
-当前 `src-tauri/src/demo.rs` 是内存演示数据，`src-tauri/src/commands/implementation.rs` 里的实现只保证契约可运行；领域入口位于同目录下的分类模块。替换内核时：
+桌面端由 `state::Backend::open` 创建 `runtime::Data`，加载真实配置、账号和本地实例。任务、游戏会话、社区、服务器和收藏从空状态开始。社区刷新读取本地快照。备份列表为空。内容搜索仅支持 Mod，未接入的分类或加载器返回 `UNSUPPORTED`。
 
-1. 用真实配置、账号与队列替换 `demo::Data`，或改写 `state::Backend` 的持有方式；
+1. 演示数据和模拟命令放在 `src/demo/`，由 Vite 的 `demo` 模式加载。
 2. 按领域逐个替换 `src-tauri/src/commands/*.rs` 中的命令实现，保持命令名、参数名与返回类型不变；
 3. 不需要实现任何事件；前端在写命令返回后会重新调用查询命令；
 4. 长任务使用队列执行，`list_tasks` 返回最新进度；前端全局每 3 秒同步任务、游戏和启动器状态，窗口重新获得焦点时同步；
