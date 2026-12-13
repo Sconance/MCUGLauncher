@@ -6,6 +6,7 @@ pub mod file_download;
 pub(crate) mod forge;
 pub mod game_launch;
 pub mod game_sources;
+pub(crate) mod instance_files;
 pub(crate) mod instance_mods;
 pub mod java_install;
 pub mod java_runtime;

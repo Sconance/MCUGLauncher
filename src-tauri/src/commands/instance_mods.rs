@@ -13,7 +13,10 @@ use crate::{
     state::Backend,
 };
 
-fn registered_instance_path(data: &Data, instance_id: &str) -> Result<PathBuf, ApiError> {
+pub(super) fn registered_instance_path(
+    data: &Data,
+    instance_id: &str,
+) -> Result<PathBuf, ApiError> {
     if !data
         .state
         .instances

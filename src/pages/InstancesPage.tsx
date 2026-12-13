@@ -105,7 +105,7 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     try {
       const path = await pickSave({
         title: "导出整合包",
-        defaultPath: `${selected || "instance"}.zip`,
+        defaultPath: `${current?.name || "instance"}.zip`,
         filters: [{ name: "ZIP 整合包", extensions: ["zip"] }],
       });
       if (!path) return;
@@ -239,8 +239,14 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
       notify("请填写新实例名称。");
       return;
     }
-    await cloneInstanceCommand(selected, name);
-    notify("克隆请求已提交，请查看任务列表。");
+    try {
+      const result = await cloneInstanceCommand(selected, name, cloneSaves, cloneServers);
+      await refreshState();
+      setCloneName("");
+      notify(result.message);
+    } catch (error) {
+      notify(String(error));
+    }
   };
 
   const previewUninstall = async () => {

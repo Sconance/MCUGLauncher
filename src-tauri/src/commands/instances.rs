@@ -3,7 +3,13 @@
 //! 所有已安装实例操作使用稳定 `instanceId`；危险操作先生成绑定修订号的计划，
 //! 执行阶段必须再次校验计划有效期和目标修订号。
 
-use tauri::State;
+use super::{
+    instance_mods::registered_instance_path,
+    maintenance::{failure, run},
+};
+use crate::{core::instance_files::Instance, local_instances};
+use std::path::Path;
+use tauri::{AppHandle, State};
 use time::Duration;
 
 use crate::{
@@ -39,28 +45,81 @@ pub fn apply_uninstall(
     Err(ApiError::unsupported("apply_uninstall"))
 }
 
-/// 克隆实例，可选择包含存档与服务器列表。
+fn instance(backend: &Backend, id: &str) -> Result<Instance, ApiError> {
+    let path = registered_instance_path(&backend.data.lock().unwrap(), id)?;
+    Instance::open(&path).map_err(failure)
+}
+
+fn changed(message: String, id: String) -> SavedInfo {
+    SavedInfo::changed(
+        message,
+        vec!["instances", "overview", "instanceMods"]
+            .into_iter()
+            .map(|kind| ResourceKeyInfo {
+                kind: kind.into(),
+                instance_id: if kind == "instanceMods" {
+                    Some(id.clone())
+                } else {
+                    None
+                },
+            })
+            .collect(),
+        vec![id],
+    )
+}
+
+/// 建立独立副本，保留选定的游戏数据。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn clone_instance(
+pub async fn clone_instance(
+    app: AppHandle,
     instance_id: String,
     display_name: String,
     saves: Option<bool>,
     servers: Option<bool>,
 ) -> Result<SavedInfo, ApiError> {
-    Err(ApiError::unsupported("clone_instance"))
+    run(app, move |backend| {
+        let source = instance(backend, &instance_id)?;
+        let name = display_name.trim();
+        let target = source
+            .duplicate(name, saves.unwrap_or(false), servers.unwrap_or(false))
+            .map_err(failure)?;
+        let id = format!("local:{}", target.display());
+        let root = source.versions().parent().unwrap();
+        let catalog = local_instances::scan(root).map_err(failure)?;
+        let mut data = backend.data.lock().unwrap();
+        data.replace_instance_catalog(catalog);
+        data.log("已克隆实例。");
+        Ok(changed(format!("已克隆为 {name}。"), id))
+    })
+    .await
 }
 
-/// 将实例导出为整合包 ZIP。
+/// 输出游戏目录结构的 ZIP，已有文件不会被覆盖。
 #[tauri::command]
-#[allow(unused_variables)]
-pub fn export_instance(
+pub async fn export_instance(
+    app: AppHandle,
     instance_id: String,
     path: String,
     servers: Option<bool>,
     saves: Option<bool>,
 ) -> Result<SavedInfo, ApiError> {
-    Err(ApiError::unsupported("export_instance"))
+    run(app, move |backend| {
+        let source = instance(backend, &instance_id)?;
+        source
+            .export(
+                Path::new(&path),
+                saves.unwrap_or(false),
+                servers.unwrap_or(false),
+            )
+            .map_err(failure)?;
+        backend.data.lock().unwrap().log("已导出实例 ZIP。");
+        Ok(SavedInfo::changed(
+            format!("已导出到 {path}。"),
+            vec![],
+            vec![instance_id],
+        ))
+    })
+    .await
 }
 
 /// 检查实例中由启动器管理的内容更新。

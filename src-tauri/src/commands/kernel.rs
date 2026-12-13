@@ -90,8 +90,6 @@ pub const METHODS: &[&str] = &[
 /// 所有参数组合都不支持的命令。部分支持的命令按请求参数返回错误。
 const UNSUPPORTED: &[&str] = &[
     "apply_uninstall",
-    "clone_instance",
-    "export_instance",
     "check_updates",
     "preview_updates",
     "apply_updates",
@@ -222,7 +220,7 @@ mod tests {
                 |methods| methods == ["read_avatar", "read_cape", "export_skin", "start_login"]
             )
         );
-        assert_eq!(UNSUPPORTED.len(), 6);
+        assert_eq!(UNSUPPORTED.len(), 4);
         assert!(METHODS.contains(&"save_launch_options"));
         assert!(!UNSUPPORTED.contains(&"save_launch_options"));
     }
