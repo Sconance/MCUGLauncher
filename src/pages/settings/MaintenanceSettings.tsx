@@ -30,7 +30,7 @@ export default function MaintenanceSettings({ active }: MaintenanceSettingsProps
   const formatDiagnostics = (info: SystemInfo) =>
     [
       `MCUG Launcher ${info.app}`,
-      `.NET ${info.dotnet}`,
+      ...(info.dotnet ? [`.NET ${info.dotnet}`] : []),
       `WebView2 ${info.webview}`,
       `系统 ${info.os}`,
       `游戏目录 ${info.root}`,

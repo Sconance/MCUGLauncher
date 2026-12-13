@@ -527,8 +527,8 @@ pub fn open_folder(
 
 /// 读取启动器运行日志。
 #[tauri::command]
-pub fn read_log() -> Result<String, ApiError> {
-    Err(ApiError::unsupported("read_log"))
+pub fn read_log(backend: State<'_, Backend>) -> String {
+    backend.data.lock().unwrap().read_log()
 }
 
 /// 读取运行环境信息。

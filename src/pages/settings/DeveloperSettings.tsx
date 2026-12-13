@@ -288,7 +288,7 @@ export default function DeveloperSettings({ active }: DeveloperSettingsProps) {
             </div>
           }
         >
-          <span className="setting-subtitle">读取最新运行日志或打开日志所在目录</span>
+          <span className="setting-subtitle">显示本次启动最近 500 条记录，或打开配置目录</span>
         </SettingRow>
         <AppTextarea className="log-box" readOnly value={log} />
       </SettingsCard>

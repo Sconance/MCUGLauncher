@@ -68,6 +68,7 @@ impl Backend {
     ) -> io::Result<Self> {
         let mut config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
         let mut data = Data::new();
+        data.log("启动器初始化，正在读取本地配置。");
         data.state.servers = load_list(&config_dir, "servers.json")?;
         data.state.favorites = load_list(&config_dir, "bookmarks.json")?;
         data.community.recommendations = load_list(&config_dir, "recommendations.json")?;

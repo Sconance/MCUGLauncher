@@ -12,7 +12,7 @@ pub struct PlanRecord {
     pub target_revision: u64,
     pub expires_at: OffsetDateTime,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum StateResource {
     Overview,
     Settings,
@@ -58,6 +58,7 @@ impl Default for ResourceRevisions {
 
 pub struct Data {
     pub epoch: String,
+    log: std::collections::VecDeque<String>,
     pub revisions: ResourceRevisions,
     pub state: BackendState,
     pub(crate) capes: HashMap<String, Option<String>>,
@@ -75,6 +76,7 @@ impl Data {
                 .duration_since(UNIX_EPOCH)
                 .map(|duration| format!("epoch-{}", duration.as_nanos()))
                 .unwrap_or_else(|_| "epoch-0".into()),
+            log: std::collections::VecDeque::new(),
             revisions: ResourceRevisions::default(),
             state: BackendState::default(),
             capes: HashMap::new(),
@@ -102,6 +104,24 @@ impl Data {
         }
     }
 
+    pub fn log(&mut self, message: &str) {
+        if self.log.len() >= 500 {
+            self.log.pop_front();
+        }
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        self.log.push_back(format!("{now} {message}"));
+    }
+
+    pub fn read_log(&self) -> String {
+        self.log
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn touch(&mut self, resource: StateResource) {
         let revision = match resource {
             StateResource::Overview => &mut self.revisions.overview,
@@ -116,6 +136,8 @@ impl Data {
             StateResource::Community => &mut self.revisions.community,
         };
         *revision = revision.saturating_add(1);
+        let current = *revision;
+        self.log(&format!("{resource:?} revision={current}"));
     }
 
     pub(crate) fn replace_instance_catalog(&mut self, catalog: InstanceCatalogInfo) {
@@ -240,6 +262,18 @@ impl Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_log_is_bounded() {
+        let mut data = Data::new();
+        for i in 0..505 {
+            data.log(&format!("entry-{i}"));
+        }
+        let log = data.read_log();
+        assert_eq!(log.lines().count(), 500);
+        assert!(log.lines().next().unwrap().ends_with("entry-5"));
+        assert!(log.ends_with("entry-504"));
+    }
 
     #[test]
     fn state_revision_changes_only_after_mutation() {
