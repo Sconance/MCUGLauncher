@@ -10,10 +10,17 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-fn storage(config: &Path, game: &Path) -> io::Result<PathBuf> {
-    let base = directory(&config.canonicalize()?, "backups")?;
+fn storage(config: &Path, game: &Path, create: bool) -> io::Result<PathBuf> {
+    let child = |dir: &Path, name: &str| {
+        if create {
+            directory(dir, name)
+        } else {
+            existing_child(dir, name.as_ref())
+        }
+    };
+    let base = child(&config.canonicalize()?, "backups")?;
     let key = format!("{:x}", Sha256::digest(game.as_os_str().as_encoded_bytes()));
-    directory(&base, &key)
+    child(&base, &key)
 }
 
 fn worlds(dir: &Path) -> io::Result<Vec<String>> {
@@ -49,7 +56,10 @@ fn timestamp(id: &str) -> Option<OffsetDateTime> {
 }
 
 pub(crate) fn list(config: &Path, game: &Path) -> io::Result<Vec<SaveBackupInfo>> {
-    let base = storage(config, game)?;
+    let base = match storage(config, game, false) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        result => result?,
+    };
     let mut items = Vec::new();
     for entry in fs::read_dir(&base)? {
         let entry = entry?;
@@ -75,7 +85,7 @@ pub(crate) fn backup(config: &Path, game: &Path) -> io::Result<(String, usize)> 
     if names.is_empty() {
         return Err(invalid("当前实例没有可备份的世界。"));
     }
-    let base = storage(config, game)?;
+    let base = storage(config, game, true)?;
     if base.starts_with(&source) {
         return Err(invalid("备份目录不能位于存档内。"));
     }
@@ -93,7 +103,7 @@ pub(crate) fn backup(config: &Path, game: &Path) -> io::Result<(String, usize)> 
 
 pub(crate) fn restore(config: &Path, game: &Path, id: &str, world: &str) -> io::Result<String> {
     timestamp(id).ok_or_else(|| invalid("无效的备份编号。"))?;
-    let dir = existing_child(&storage(config, game)?, id.as_ref())?;
+    let dir = existing_child(&storage(config, game, false)?, id.as_ref())?;
     let source = existing_child(&dir, world.as_ref())?;
     if !existing_child(&source, "level.dat".as_ref())?.is_file() {
         return Err(invalid("备份缺少世界数据。"));
@@ -127,6 +137,8 @@ mod tests {
         let root = temp.path().canonicalize().unwrap();
         let game = directory(&root, "game").unwrap();
         let other = directory(&root, "other").unwrap();
+        assert!(list(&root, &game).unwrap().is_empty());
+        assert!(!root.join("backups").exists());
         let world = game.join("saves/世界");
         fs::create_dir_all(world.join("region")).unwrap();
         fs::write(world.join("level.dat"), "old").unwrap();
