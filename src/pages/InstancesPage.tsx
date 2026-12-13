@@ -260,9 +260,13 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     const planId = uninstall.planId;
     setUninstall(null);
     setConfirmed(false);
-    await applyUninstallCommand(planId);
-    await refreshState();
-    notify("卸载请求已提交，请在系统确认框核对。");
+    try {
+      const result = await applyUninstallCommand(planId);
+      await refreshState();
+      notify(result.message);
+    } catch (error) {
+      notify(String(error));
+    }
   };
 
   const checkUpdates = async () => {
@@ -483,13 +487,13 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
                 </div>
 
                 <span className="field-label">卸载 / 删除版本</span>
-                <p className="muted">删除前会列出完整路径，再由原生确认框确认；默认保留共享根目录数据。</p>
+                <p className="muted">确认后将版本移入游戏目录下的 .mcugl-trash，保留共享数据。</p>
                 <button
                   type="button"
                   className="btn ghost"
                   style={{ alignSelf: "flex-start" }}
                   disabled={!current}
-                  onClick={() => void previewUninstall()}
+                  onClick={() => void previewUninstall().catch((error: unknown) => notify(String(error)))}
                 >
                   预览卸载范围
                 </button>

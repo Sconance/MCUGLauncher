@@ -41,6 +41,58 @@ impl Instance {
         self.version.parent().expect("validated versions directory")
     }
 
+    pub fn fingerprint(&self) -> io::Result<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let file = existing_child(&self.version, format!("{}.json", self.name).as_ref())?;
+        Ok(Sha256::digest(fs::read(file)?).into())
+    }
+
+    // 同一根目录下的继承版本可能仍需要父版本的 JSON 或客户端 JAR。
+    pub fn ensure_removable(&self) -> io::Result<()> {
+        for entry in fs::read_dir(self.versions())? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir()
+                || entry.file_name() == self.version.file_name().unwrap()
+            {
+                continue;
+            }
+            let dir = existing_child(self.versions(), &entry.file_name())?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| invalid("版本名编码无效。"))?;
+            let file = match existing_child(&dir, format!("{name}.json").as_ref()) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&fs::read(file)?) else {
+                continue;
+            };
+            if ["inheritsFrom", "jar"].iter().any(|k| {
+                meta[*k]
+                    .as_str()
+                    .is_some_and(|id| super::paths::same_filename(id.as_ref(), self.name.as_ref()))
+            }) {
+                return Err(invalid(&format!("版本 {name} 依赖此实例，无法卸载。")));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn quarantine(&self) -> io::Result<PathBuf> {
+        let root = self.versions().parent().unwrap();
+        let trash = super::local_files::directory(root, ".mcugl-trash")?;
+        // 先解除临时目录的自动清理，再移入用户文件。
+        let folder = tempfile::Builder::new()
+            .prefix("removed-")
+            .tempdir_in(trash)?
+            .keep();
+        let target = folder.join(&self.name);
+        rename_noclobber(&self.version, &target)?;
+        Ok(target)
+    }
+
     fn stage(&self, dir: &Path, name: &str, saves: bool, servers: bool) -> io::Result<()> {
         let src = existing_child(&self.version, format!("{}.json", self.name).as_ref())?;
         let mut metadata: serde_json::Value = serde_json::from_reader(File::open(src)?)?;

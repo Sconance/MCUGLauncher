@@ -10,6 +10,7 @@ pub struct PlanRecord {
     pub kind: String,
     pub target_id: String,
     pub target_revision: u64,
+    pub fingerprint: [u8; 32],
     pub expires_at: OffsetDateTime,
 }
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +180,7 @@ impl Data {
     pub fn create_uninstall_plan(
         &mut self,
         instance_id: &str,
+        fingerprint: [u8; 32],
         ttl: Duration,
     ) -> Result<UninstallPreviewInfo, ApiError> {
         let instance = self
@@ -193,7 +195,9 @@ impl Data {
                 retryable: false,
                 field_errors: HashMap::new(),
             })?;
-        let plan_id = format!("plan-uninstall-{}", self.next_plan_id);
+        self.plans
+            .retain(|_, p| p.expires_at > OffsetDateTime::now_utc());
+        let plan_id = format!("{}-uninstall-{}", self.epoch, self.next_plan_id);
         self.next_plan_id = self.next_plan_id.saturating_add(1);
         let expires_at = OffsetDateTime::now_utc() + ttl;
         self.plans.insert(
@@ -202,6 +206,7 @@ impl Data {
                 kind: "uninstall".into(),
                 target_id: instance_id.into(),
                 target_revision: self.revisions.instances,
+                fingerprint,
                 expires_at,
             },
         );
@@ -307,7 +312,7 @@ mod tests {
             is_placeholder: false,
         });
         let valid = data
-            .create_uninstall_plan("test", Duration::minutes(10))
+            .create_uninstall_plan("test", [0; 32], Duration::minutes(10))
             .unwrap();
         assert_eq!(
             data.validate_plan(&valid.plan_id, "uninstall", data.revisions.instances)
@@ -325,7 +330,7 @@ mod tests {
         );
 
         let expired = data
-            .create_uninstall_plan("test", Duration::seconds(-1))
+            .create_uninstall_plan("test", [0; 32], Duration::seconds(-1))
             .unwrap();
         assert_eq!(
             data.validate_plan(&expired.plan_id, "uninstall", data.revisions.instances)
