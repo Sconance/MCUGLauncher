@@ -28,7 +28,7 @@ pub fn preview_uninstall(
         .create_uninstall_plan(&instance_id, Duration::minutes(10))
 }
 
-/// 校验卸载计划；演示后端不执行文件删除。
+/// 校验卸载计划；当前尚未支持文件删除。
 #[tauri::command]
 pub fn apply_uninstall(
     backend: State<'_, Backend>,

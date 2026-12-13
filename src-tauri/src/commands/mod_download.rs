@@ -19,8 +19,8 @@ use crate::{
         mod_sources::{ModVersion, download_client},
         paths::{same_filename, validate_filename},
     },
-    demo::{Data, StateResource},
     model::{ApiError, ResourceKeyInfo, SavedInfo, TaskInfo, TaskProgressInfo},
+    runtime::{Data, StateResource},
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResource, TaskInfoError, TaskResultInfo,
     },

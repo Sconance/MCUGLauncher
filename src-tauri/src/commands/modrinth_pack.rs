@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     core::{modrinth_pack::Archive, vanilla_download::safe_component},
-    demo::StateResource,
     local_instances,
     model::{ApiError, PackPreviewInfo, SavedInfo, TaskInfo},
+    runtime::StateResource,
     schema_dto::generated::tasks::ResourceKeyInfo as TaskResourceKey,
     state::Backend,
 };

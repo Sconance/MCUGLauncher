@@ -5,11 +5,11 @@ use tauri::{AppHandle, State};
 use super::{generated_id, mod_download::error};
 use crate::{
     core::mod_sources::{self, mcmod, modrinth, modrinth_search},
-    demo::StateResource,
     model::{
         ApiError, ContentSearchResult, FavoriteInfo, ResourceKeyInfo, ResourceVersionInfo,
         ResourceVersionsInfo, SavedInfo,
     },
+    runtime::StateResource,
     state::Backend,
 };
 
@@ -34,7 +34,7 @@ pub async fn search_content(
     excluded_categories: Option<Vec<String>>,
 ) -> Result<ContentSearchResult, ApiError> {
     if category != "mod" {
-        return Ok(search_demo_content(backend, category, query, game, loader));
+        return Err(ApiError::unsupported("search_content"));
     }
     let (source, items) = if matches!(std::env::var("MCUG_MOD_INDEX").as_deref(), Ok("mcmod")) {
         let items = backend
@@ -88,9 +88,7 @@ pub async fn list_content_versions(
     let modrinth_id = id.strip_prefix(modrinth::PROJECT_PREFIX);
     let mcmod_id = id.strip_prefix(mcmod::PROJECT_PREFIX);
     if modrinth_id.is_none() && mcmod_id.is_none() {
-        return Ok(list_demo_content_versions(
-            backend, id, request_id, game, loader,
-        ));
+        return Err(ApiError::unsupported("list_content_versions"));
     }
     let game = game.as_deref().unwrap_or_default().trim();
     let loader = loader.unwrap_or_default().trim().to_ascii_lowercase();
@@ -169,33 +167,7 @@ pub async fn list_content_versions(
 #[tauri::command]
 pub async fn get_content_detail(id: String) -> Result<modrinth::ProjectDetail, ApiError> {
     let Some(project_id) = id.strip_prefix(modrinth::PROJECT_PREFIX) else {
-        return Ok(modrinth::ProjectDetail {
-            id,
-            slug: String::new(),
-            title: String::new(),
-            description: String::new(),
-            body: String::new(),
-            icon_url: None,
-            downloads: 0,
-            followers: 0,
-            categories: Vec::new(),
-            additional_categories: Vec::new(),
-            loaders: Vec::new(),
-            game_versions: Vec::new(),
-            client_side: String::new(),
-            server_side: String::new(),
-            project_type: String::new(),
-            published: String::new(),
-            updated: String::new(),
-            issues_url: None,
-            source_url: None,
-            wiki_url: None,
-            discord_url: None,
-            donation_urls: Vec::new(),
-            license: None,
-            gallery: Vec::new(),
-            project_url: String::new(),
-        });
+        return Err(ApiError::unsupported("get_content_detail"));
     };
     if project_id.is_empty()
         || !project_id
@@ -269,110 +241,5 @@ pub fn toggle_bookmark(
             }],
             vec![id],
         )
-    }
-}
-
-/// 搜索尚未接入在线来源的内置演示项目。
-fn search_demo_content(
-    backend: State<'_, Backend>,
-    category: String,
-    query: String,
-    game: Option<String>,
-    loader: Option<String>,
-) -> ContentSearchResult {
-    let keyword = query.to_lowercase();
-    let items = backend
-        .data
-        .lock()
-        .unwrap()
-        .content
-        .iter()
-        .filter(|item| {
-            keyword.is_empty()
-                || item.name.to_lowercase().contains(&keyword)
-                || item.description.to_lowercase().contains(&keyword)
-                || item
-                    .tags
-                    .iter()
-                    .any(|tag| tag.to_lowercase().contains(&keyword))
-        })
-        .filter(|item| category.is_empty() || item.category == category)
-        .filter(|item| match game.as_deref() {
-            Some(game) if !game.is_empty() => item.game_versions.iter().any(|entry| entry == game),
-            _ => true,
-        })
-        .filter(|item| match loader.as_deref() {
-            Some(loader) if !loader.is_empty() => item.loaders.iter().any(|entry| entry == loader),
-            _ => true,
-        })
-        .cloned()
-        .collect();
-    ContentSearchResult {
-        category,
-        request_id: "req-1".into(),
-        items,
-    }
-}
-
-/// 返回内置演示项目的示例版本。
-fn list_demo_content_versions(
-    backend: State<'_, Backend>,
-    id: String,
-    request_id: Option<String>,
-    game: Option<String>,
-    loader: Option<String>,
-) -> ResourceVersionsInfo {
-    let name = backend
-        .data
-        .lock()
-        .unwrap()
-        .content
-        .iter()
-        .find(|item| item.id == id)
-        .map(|item| item.name.clone())
-        .unwrap_or_else(|| id.clone());
-    let target_game = game.as_deref().unwrap_or_default().trim();
-    let target_loader = loader
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    let sample = [
-        ("1.21.4", "fabric", "release"),
-        ("1.21.4", "neoforge", "release"),
-        ("1.21.4", "neoforge", "beta"),
-        ("1.21.1", "fabric", "release"),
-        ("1.20.1", "forge", "release"),
-    ];
-    let versions = sample
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (mc, ld, _))| {
-            (target_game.is_empty() || *mc == target_game)
-                && (target_loader.is_empty() || *ld == target_loader)
-        })
-        .map(|(index, (version, ld, vtype))| ResourceVersionInfo {
-            id: format!("{id}-{index}"),
-            name: format!("{name} {version} ({ld})"),
-            files: vec![format!("{id}-{version}-{ld}.jar")],
-            game_versions: vec![version.into()],
-            loaders: vec![ld.into()],
-            version_type: vtype.into(),
-        })
-        .collect();
-    ResourceVersionsInfo {
-        request_id: request_id.unwrap_or_else(|| id.clone()),
-        token: format!("token-{id}"),
-        game: if target_game.is_empty() {
-            "不限游戏版本".into()
-        } else {
-            target_game.into()
-        },
-        loader: if target_loader.is_empty() {
-            "不限加载器".into()
-        } else {
-            target_loader
-        },
-        items: versions,
     }
 }

@@ -5,8 +5,8 @@ use tauri::{AppHandle, State};
 
 use super::generated_id;
 use crate::{
-    demo::StateResource,
     model::{ApiError, ResourceKeyInfo, SavedInfo, SavedServerInfo, ServerPingInfo},
+    runtime::StateResource,
     state::Backend,
 };
 

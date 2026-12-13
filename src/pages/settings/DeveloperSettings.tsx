@@ -69,13 +69,13 @@ export default function DeveloperSettings({ active }: DeveloperSettingsProps) {
   const [shortcutHint, setShortcutHint] = useState("");
 
   const readLog = async () => {
-    setLog(await readLogCommand());
+    setLog(await readLogCommand().catch((error: unknown) => String(error)));
     say("developer:logs", "");
   };
 
   useEffect(() => {
     if (!active) return;
-    void readLogCommand().then(setLog);
+    void readLogCommand().then(setLog).catch((error: unknown) => setLog(String(error)));
     if (isTauri()) {
       void getEscapeShortcut()
         .then((cfg) => {

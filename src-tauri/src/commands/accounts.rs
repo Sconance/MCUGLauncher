@@ -10,8 +10,8 @@ use crate::{
     core::avatar::{self, SkinSaveError},
     core::microsoft::{self, Session},
     core::skin_export,
-    demo::StateResource,
     model::{ApiError, AvatarInfo, LoginSessionInfo, ResourceKeyInfo, SavedInfo},
+    runtime::StateResource,
     state::Backend,
 };
 

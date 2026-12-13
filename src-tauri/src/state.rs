@@ -12,10 +12,10 @@ use crate::{
         store::{self, AccountRecord, AccountsWrite, CredentialStore},
     },
     core::{avatar::AvatarCache, java_runtime::JavaCache, mod_sources::mcmod::CatalogCache},
-    demo::{Data, StateResource},
     launcher_config::LauncherConfig,
     local_instances,
     model::{ApiError, AvatarInfo},
+    runtime::{Data, StateResource},
 };
 
 /// 后端运行时状态和启动器设置的保存位置。
@@ -37,9 +37,7 @@ impl Backend {
         default_game_root: impl FnOnce() -> io::Result<PathBuf>,
     ) -> io::Result<Self> {
         let mut config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
-        let mut data = Data::demo();
-        data.tasks.clear();
-        data.games.clear();
+        let mut data = Data::new();
         let (accounts, created_default_id) = store::initialize_accounts(&config_dir)?;
         data.state.accounts = accounts.iter().map(AccountRecord::info).collect();
         let catalog = local_instances::scan(Path::new(config.root())).unwrap_or_else(|error| {
@@ -72,8 +70,6 @@ impl Backend {
         }
         data.state.active_account_id = config.active_account_id.clone();
         data.state.config = config;
-        // `Data::demo()` 里的 has_* 是演示值；真实启动必须按配置文件重算，
-        // 否则全新安装（一个密钥都没有）也会报告"已设置"。
         data.state.has_community_key = data
             .state
             .config
@@ -473,12 +469,18 @@ mod tests {
     }
 
     #[test]
-    fn desktop_starts_with_an_empty_task_queue() {
+    fn desktop_starts_without_sample_resources() {
         let temp = tempfile::tempdir().unwrap();
         let config_dir = temp.path().join("app-data");
         let root = temp.path().join(".minecraft");
         let backend = Backend::open(config_dir, || Ok(root)).unwrap();
-        assert!(backend.data.lock().unwrap().tasks.is_empty());
+        let data = backend.data.lock().unwrap();
+        assert!(data.tasks.is_empty() && data.games.is_empty());
+        assert!(data.state.servers.is_empty() && data.state.favorites.is_empty());
+        assert!(data.community.announcements.is_empty());
+        assert!(data.community.recommendations.is_empty());
+        assert!(data.community.quotes.is_empty());
+        assert!(data.state.default_data_sources.servers.is_empty());
     }
 
     #[test]

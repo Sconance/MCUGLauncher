@@ -24,12 +24,12 @@ use crate::{
         launch_profile::VersionProfile,
         microsoft,
     },
-    demo::StateResource,
     launch_options,
     model::{
         AccountInfo, ApiError, GameSessionInfo, JavaInfo, LaunchAcceptedInfo, LaunchSettings,
         ResourceKeyInfo, SavedInfo, TaskInfo,
     },
+    runtime::StateResource,
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResource, TaskInfoError, TaskResultInfo,
     },

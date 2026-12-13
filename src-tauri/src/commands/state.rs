@@ -18,12 +18,12 @@ use crate::{
 
 /// 返回只包含全局选择的概览资源。
 #[tauri::command]
-pub fn get_overview(backend: State<'_, Backend>) -> ResourceSnapshot {
+pub fn get_overview(app: AppHandle, backend: State<'_, Backend>) -> ResourceSnapshot {
     let data = backend.data.lock().unwrap();
     data.resource_snapshot(
         data.revisions.overview,
         LauncherOverview {
-            app_version: data.state.app_version.clone(),
+            app_version: app.package_info().version.to_string(),
             selected_instance_id: data.state.selected_instance_id.clone(),
             active_account_id: data.state.active_account_id.clone(),
         },

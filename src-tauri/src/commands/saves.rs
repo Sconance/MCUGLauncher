@@ -9,8 +9,9 @@ use crate::{
 
 /// 列出本机存档备份。
 #[tauri::command]
-pub fn list_save_backups(backend: State<'_, Backend>) -> Vec<SaveBackupInfo> {
-    backend.data.lock().unwrap().backups.clone()
+pub fn list_save_backups() -> Vec<SaveBackupInfo> {
+    // 备份功能尚未启用，没有可恢复的存档。
+    Vec::new()
 }
 
 /// 立即备份当前实例存档。

@@ -1,6 +1,5 @@
 mod commands;
 pub mod core;
-mod demo;
 mod frontend;
 mod frontends;
 mod integrity;
@@ -8,6 +7,7 @@ mod launch_options;
 mod launcher_config;
 mod local_instances;
 mod model;
+mod runtime;
 mod schema_dto;
 mod shortcut;
 mod state;

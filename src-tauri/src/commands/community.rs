@@ -6,8 +6,8 @@ use tauri::{AppHandle, State};
 
 use super::{EVENT_COMMUNITY, emit};
 use crate::{
-    demo::StateResource,
     model::{RecommendationInfo, ResourceKeyInfo, ResourceSnapshot, SavedInfo},
+    runtime::StateResource,
     state::Backend,
 };
 
@@ -18,7 +18,7 @@ pub fn get_community(backend: State<'_, Backend>) -> ResourceSnapshot {
     data.resource_snapshot(data.revisions.community, data.community.clone())
 }
 
-/// 重新拉取社区内容。
+/// 刷新本地社区快照，当前没有远程源。
 #[tauri::command]
 pub fn refresh_community(backend: State<'_, Backend>) -> ResourceSnapshot {
     get_community(backend)
