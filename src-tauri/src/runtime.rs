@@ -62,6 +62,7 @@ pub struct Data {
     log: std::collections::VecDeque<String>,
     pub revisions: ResourceRevisions,
     pub state: BackendState,
+    pub names: std::collections::BTreeMap<String, String>,
     pub(crate) capes: HashMap<String, Option<String>>,
     pub tasks: Vec<TaskInfo>,
     pub games: Vec<GameSessionInfo>,
@@ -80,6 +81,7 @@ impl Data {
             log: std::collections::VecDeque::new(),
             revisions: ResourceRevisions::default(),
             state: BackendState::default(),
+            names: Default::default(),
             capes: HashMap::new(),
             tasks: Vec::new(),
             games: Vec::new(),
@@ -141,7 +143,16 @@ impl Data {
         self.log(&format!("{resource:?} revision={current}"));
     }
 
-    pub(crate) fn replace_instance_catalog(&mut self, catalog: InstanceCatalogInfo) {
+    pub(crate) fn apply_names(&self, items: &mut [InstanceInfo]) {
+        for item in items {
+            if let Some(name) = self.names.get(&item.id) {
+                item.display_name.clone_from(name);
+            }
+        }
+    }
+
+    pub(crate) fn replace_instance_catalog(&mut self, mut catalog: InstanceCatalogInfo) {
+        self.apply_names(&mut catalog.items);
         self.state.instances = catalog.items;
         self.state.version_groups = catalog.version_groups;
         self.state.mods.clear();

@@ -117,6 +117,11 @@ pub fn list_all_instances(backend: State<'_, Backend>) -> Result<InstanceCatalog
             }
         })
         .collect();
+    backend
+        .data
+        .lock()
+        .unwrap()
+        .apply_names(&mut combined.items);
     Ok(combined)
 }
 

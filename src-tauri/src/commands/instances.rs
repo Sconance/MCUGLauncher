@@ -105,9 +105,18 @@ fn uninstall(
         return Err(e);
     }
     data.plans.remove(plan_id);
+    data.names.remove(&id);
+    let warning = if launch_options::save(backend.config_dir(), id.clone(), None, None).is_err() {
+        "（旧启动设置未能清除）"
+    } else {
+        ""
+    };
     data.log("已将实例移至回收目录。");
     Ok(changed(
-        format!("已移至 {}", crate::core::paths::display_path(&target)),
+        format!(
+            "已移至 {}{warning}",
+            crate::core::paths::display_path(&target)
+        ),
         id,
     ))
 }
@@ -154,8 +163,26 @@ pub async fn clone_instance(
         let root = source.versions().parent().unwrap();
         let catalog = local_instances::scan(root).map_err(failure)?;
         let mut data = backend.data.lock().unwrap();
+        let (mut settings, inherited) =
+            launch_options::resolve(backend.config_dir(), &instance_id, &data.state.config);
+        if !servers.unwrap_or(false) {
+            settings.server.clear();
+        }
+        let copied = launch_options::save(
+            backend.config_dir(),
+            id.clone(),
+            (!inherited).then_some(settings),
+            None,
+        );
+        data.names.remove(&id);
         data.replace_instance_catalog(catalog);
         data.log("已克隆实例。");
+        if let Err(e) = copied {
+            return Ok(changed(
+                format!("已克隆为 {name}，但未能复制启动设置：{e}"),
+                id,
+            ));
+        }
         Ok(changed(format!("已克隆为 {name}。"), id))
     })
     .await
@@ -246,7 +273,6 @@ pub fn read_launch_options(
 
 /// 保存实例启动设置。
 #[tauri::command]
-#[allow(unused_variables)]
 pub fn save_launch_options(
     backend: State<'_, Backend>,
     token: String,
@@ -270,7 +296,18 @@ pub fn save_launch_options(
             "请重新读取实例启动设置。",
         ));
     }
-    let data = backend.data.lock().unwrap();
+    let display_name = display_name.trim();
+    if display_name.is_empty()
+        || display_name.chars().count() > 120
+        || display_name.chars().any(char::is_control)
+    {
+        return Err(ApiError::validation(
+            "实例显示名无效。",
+            "displayName",
+            "请输入 1–120 个可见字符。",
+        ));
+    }
+    let mut data = backend.data.lock().unwrap();
     if !data
         .state
         .instances
@@ -307,6 +344,7 @@ pub fn save_launch_options(
         backend.config_dir(),
         instance_id.clone(),
         (!inherit).then_some(settings),
+        Some(display_name),
     )
     .map_err(|error| ApiError {
         code: "IO_ERROR".into(),
@@ -314,12 +352,29 @@ pub fn save_launch_options(
         retryable: true,
         field_errors: Default::default(),
     })?;
+    data.names
+        .insert(instance_id.clone(), display_name.to_owned());
+    if let Some(item) = data
+        .state
+        .instances
+        .iter_mut()
+        .find(|i| i.id == instance_id)
+    {
+        item.display_name = display_name.to_owned();
+    }
+    data.touch(crate::runtime::StateResource::Instances);
     Ok(SavedInfo::changed(
         "实例启动设置已保存。",
-        vec![ResourceKeyInfo {
-            kind: "instanceLaunchSettings".into(),
-            instance_id: Some(instance_id.clone()),
-        }],
+        vec![
+            ResourceKeyInfo {
+                kind: "instances".into(),
+                instance_id: None,
+            },
+            ResourceKeyInfo {
+                kind: "instanceLaunchSettings".into(),
+                instance_id: Some(instance_id.clone()),
+            },
+        ],
         vec![instance_id],
     ))
 }
