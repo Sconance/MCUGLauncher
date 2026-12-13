@@ -31,13 +31,46 @@ pub struct Backend {
     config_dir: PathBuf,
 }
 
+fn load_list<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> io::Result<Vec<T>> {
+    match std::fs::File::open(dir.join(name)) {
+        Ok(file) => serde_json::from_reader(file)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {e}"))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 impl Backend {
+    pub(crate) fn save_list<T: serde::Serialize>(
+        &self,
+        name: &str,
+        items: &[T],
+    ) -> Result<(), ApiError> {
+        let write = || -> io::Result<()> {
+            let mut tmp = tempfile::NamedTempFile::new_in(&self.config_dir)?;
+            serde_json::to_writer_pretty(&mut tmp, items)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(self.config_dir.join(name))
+                .map_err(|e| e.error)?;
+            Ok(())
+        };
+        write().map_err(|e| ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法保存 {name}：{e}"),
+            retryable: true,
+            field_errors: Default::default(),
+        })
+    }
+
     pub(crate) fn open(
         config_dir: PathBuf,
         default_game_root: impl FnOnce() -> io::Result<PathBuf>,
     ) -> io::Result<Self> {
         let mut config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
         let mut data = Data::new();
+        data.state.servers = load_list(&config_dir, "servers.json")?;
+        data.state.favorites = load_list(&config_dir, "bookmarks.json")?;
+        data.community.recommendations = load_list(&config_dir, "recommendations.json")?;
         let (accounts, created_default_id) = store::initialize_accounts(&config_dir)?;
         data.state.accounts = accounts.iter().map(AccountRecord::info).collect();
         let catalog = local_instances::scan(Path::new(config.root())).unwrap_or_else(|error| {
@@ -466,6 +499,44 @@ mod tests {
             backend.resolve_cape(None, false).unwrap_err().code,
             "NOT_FOUND"
         );
+    }
+
+    #[test]
+    fn local_lists_survive_restart_and_corruption_is_preserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("config");
+        let open = || Backend::open(dir.clone(), || Ok(temp.path().join("game")));
+        let backend = open().unwrap();
+        backend
+            .save_list(
+                "servers.json",
+                &[crate::model::SavedServerInfo {
+                    id: "s".into(),
+                    name: "Local".into(),
+                    address: "localhost".into(),
+                    instance_id: None,
+                }],
+            )
+            .unwrap();
+        backend
+            .save_list(
+                "bookmarks.json",
+                &[crate::model::FavoriteInfo {
+                    id: "b".into(),
+                    kind: "mod".into(),
+                    name: "Local".into(),
+                    description: String::new(),
+                }],
+            )
+            .unwrap();
+        let restored = open().unwrap();
+        let data = restored.data.lock().unwrap();
+        assert_eq!(data.state.servers[0].id, "s");
+        assert_eq!(data.state.favorites[0].id, "b");
+        let file = dir.join("servers.json");
+        std::fs::write(&file, "{").unwrap();
+        assert!(open().is_err());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "{");
     }
 
     #[test]

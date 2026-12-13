@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 
 use super::{EVENT_COMMUNITY, emit};
 use crate::{
-    model::{RecommendationInfo, ResourceKeyInfo, ResourceSnapshot, SavedInfo},
+    model::{ApiError, RecommendationInfo, ResourceKeyInfo, ResourceSnapshot, SavedInfo},
     runtime::StateResource,
     state::Backend,
 };
@@ -30,20 +30,21 @@ pub fn save_recommendations(
     app: AppHandle,
     backend: State<'_, Backend>,
     items: Vec<RecommendationInfo>,
-) -> SavedInfo {
+) -> Result<SavedInfo, ApiError> {
     let community = {
         let mut data = backend.data.lock().unwrap();
+        backend.save_list("recommendations.json", &items)?;
         data.community.recommendations = items;
         data.touch(StateResource::Community);
         data.community.clone()
     };
     emit(&app, EVENT_COMMUNITY, community);
-    SavedInfo::changed(
+    Ok(SavedInfo::changed(
         "本地内容已更新。",
         vec![ResourceKeyInfo {
             kind: "community".into(),
             instance_id: None,
         }],
         Vec::new(),
-    )
+    ))
 }

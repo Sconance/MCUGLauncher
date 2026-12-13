@@ -207,39 +207,33 @@ pub fn toggle_bookmark(
     description: String,
     kind: String,
     #[allow(unused_variables)] author: Option<String>,
-) -> SavedInfo {
-    let state = {
-        let mut data = backend.data.lock().unwrap();
-        let exists = data.state.favorites.iter().any(|item| item.id == id);
-        if exists {
-            data.state.favorites.retain(|item| item.id != id);
-        } else {
-            data.state.favorites.push(FavoriteInfo {
-                id: id.clone(),
-                kind,
-                name: name.clone(),
-                description,
-            });
-        }
-        data.mutating_snapshot(&[StateResource::Bookmarks])
-    };
-    if state.favorites.iter().any(|item| item.name == name) {
-        SavedInfo::changed(
-            format!("已收藏 {name}。"),
-            vec![ResourceKeyInfo {
-                kind: "bookmarks".into(),
-                instance_id: None,
-            }],
-            vec![id],
-        )
+) -> Result<SavedInfo, ApiError> {
+    let mut data = backend.data.lock().unwrap();
+    let mut items = data.state.favorites.clone();
+    let exists = items.iter().any(|item| item.id == id);
+    if exists {
+        items.retain(|item| item.id != id);
     } else {
-        SavedInfo::changed(
-            format!("已取消收藏 {name}。"),
-            vec![ResourceKeyInfo {
-                kind: "bookmarks".into(),
-                instance_id: None,
-            }],
-            vec![id],
-        )
+        items.push(FavoriteInfo {
+            id: id.clone(),
+            kind,
+            name: name.clone(),
+            description,
+        });
     }
+    backend.save_list("bookmarks.json", &items)?;
+    data.state.favorites = items;
+    data.touch(StateResource::Bookmarks);
+    Ok(SavedInfo::changed(
+        if exists {
+            format!("已取消收藏 {name}。")
+        } else {
+            format!("已收藏 {name}。")
+        },
+        vec![ResourceKeyInfo {
+            kind: "bookmarks".into(),
+            instance_id: None,
+        }],
+        vec![id],
+    ))
 }

@@ -90,17 +90,6 @@ impl Data {
         }
     }
 
-    pub fn snapshot(&self) -> BackendState {
-        self.state.clone()
-    }
-
-    pub fn mutating_snapshot(&mut self, resources: &[StateResource]) -> BackendState {
-        for resource in resources {
-            self.touch(*resource);
-        }
-        self.snapshot()
-    }
-
     pub fn resource_snapshot<T: serde::Serialize>(
         &self,
         revision: u64,
@@ -256,7 +245,7 @@ mod tests {
     fn state_revision_changes_only_after_mutation() {
         let mut data = Data::new();
         let first = data.revisions.settings;
-        data.mutating_snapshot(&[StateResource::Settings]);
+        data.touch(StateResource::Settings);
         assert_eq!(data.revisions.settings, first + 1);
         assert_eq!(data.revisions.overview, 1);
         assert_eq!(data.revisions.tasks, 1);
