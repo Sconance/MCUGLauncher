@@ -34,6 +34,20 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all-targets
 
+  backend-sdk-align:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Lithic-Epoch-MCUG/mcugl-frontpack-sdk
+          ref: main
+          path: .sdk-upstream
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-backend-sdk.mjs --sdk .sdk-upstream
+
   frontend:
     runs-on: ubuntu-latest
     steps:
