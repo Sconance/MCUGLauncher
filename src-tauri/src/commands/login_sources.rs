@@ -7,9 +7,7 @@ use crate::{
 };
 
 #[tauri::command]
-pub fn list_login_sources(
-    backend: State<'_, Backend>,
-) -> Result<Vec<LoginSourceInfo>, ApiError> {
+pub fn list_login_sources(backend: State<'_, Backend>) -> Result<Vec<LoginSourceInfo>, ApiError> {
     commands::list_third_party_sources(backend.config_dir())
         .map(|sources| sources.into_iter().map(source_info).collect())
         .map_err(source_error)
@@ -65,10 +63,7 @@ pub fn update_login_source(
 }
 
 #[tauri::command]
-pub fn remove_login_source(
-    backend: State<'_, Backend>,
-    id: String,
-) -> Result<SavedInfo, ApiError> {
+pub fn remove_login_source(backend: State<'_, Backend>, id: String) -> Result<SavedInfo, ApiError> {
     commands::remove_third_party_source(backend.config_dir(), &id).map_err(source_error)?;
     Ok(SavedInfo::changed("登录来源已移除。", vec![], vec![id]))
 }
