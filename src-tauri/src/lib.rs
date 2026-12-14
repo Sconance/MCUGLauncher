@@ -1,6 +1,5 @@
 mod commands;
 pub mod core;
-mod demo;
 mod frontend;
 mod frontends;
 mod integrity;
@@ -8,10 +7,17 @@ mod launch_options;
 mod launcher_config;
 mod local_instances;
 mod model;
+mod runtime;
 mod schema_dto;
 mod shortcut;
 mod state;
 mod watchdog;
+
+// Tauri links its Common Controls v6 manifest into the app binary. The library test
+// harness also needs it because the dialog plugin imports TaskDialogIndirect.
+#[cfg(all(test, target_os = "windows", target_env = "msvc"))]
+#[link(name = "resource", kind = "static", modifiers = "-bundle")]
+unsafe extern "C" {}
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -850,6 +856,11 @@ pub fn run() {
             commands::accounts::read_cape,
             commands::accounts::export_skin,
             commands::accounts::start_login,
+            commands::external_login::start_third_party_login,
+            commands::login_sources::list_login_sources,
+            commands::login_sources::add_login_source,
+            commands::login_sources::update_login_source,
+            commands::login_sources::remove_login_source,
             commands::accounts::get_login_session,
             commands::accounts::select_login_profile,
             commands::accounts::cancel_login,

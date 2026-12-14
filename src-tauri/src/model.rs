@@ -6,11 +6,12 @@
 pub use crate::schema_dto::generated::accounts::AccountInfo;
 pub use crate::schema_dto::generated::accounts::AvatarInfo;
 pub use crate::schema_dto::generated::accounts::LoginSessionInfo;
+pub(crate) use crate::schema_dto::generated::accounts::{
+    LoginSourceAuthType, LoginSourceInfo, SourcePresetInput,
+};
 pub use crate::schema_dto::generated::common::ResourceSnapshot;
 pub use crate::schema_dto::generated::common::{ApiError, ResourceKeyInfo, SavedInfo};
-pub use crate::schema_dto::generated::content::{
-    AnnouncementInfo, CommunityData, QuoteInfo, RecommendationInfo,
-};
+pub use crate::schema_dto::generated::content::{CommunityData, RecommendationInfo};
 pub use crate::schema_dto::generated::content::{ContentItem, ContentSearchResult};
 pub use crate::schema_dto::generated::content::{
     LaunchOptionsInfo, LaunchSettings, LoaderListInfo, ResourceVersionInfo, ResourceVersionsInfo,
@@ -37,28 +38,10 @@ pub use crate::schema_dto::generated::operations::{
     ContentUpdatePreviewInfo, ContentUpdatesInfo, PackPreviewInfo, UninstallPreviewInfo,
 };
 
-impl DataSourceSet {
-    pub fn demo() -> Self {
-        Self {
-            announcements: "https://example.com/mcug/announcements.json".into(),
-            servers: "https://example.com/mcug/servers.json".into(),
-            recommendations: "https://example.com/mcug/recommendations.json".into(),
-            quotes: "https://example.com/mcug/quotes.json".into(),
-        }
-    }
-}
-
-impl Default for DataSourceSet {
-    fn default() -> Self {
-        Self::demo()
-    }
-}
-
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
-/// 演示内核的内部聚合存储，不是前端 DTO；查询接口必须返回独立资源快照。
+/// 桌面内核的内部聚合存储，不是前端 DTO；查询接口必须返回独立资源快照。
 pub struct BackendState {
-    pub app_version: String,
     pub active_account_id: Option<String>,
     pub accounts: Vec<AccountInfo>,
     #[serde(flatten)]
@@ -94,7 +77,7 @@ impl ApiError {
     pub fn unsupported(command: &str) -> Self {
         Self {
             code: "UNSUPPORTED".into(),
-            message: format!("演示后端尚未实现 {command}，操作未执行。"),
+            message: format!("当前内核不支持 {command}，操作未执行。"),
             retryable: false,
             field_errors: HashMap::new(),
         }

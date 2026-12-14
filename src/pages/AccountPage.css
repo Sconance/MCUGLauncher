@@ -415,3 +415,42 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+.login-source-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-line-2);
+  border-radius: 10px;
+}
+
+.login-source-details {
+  display: grid;
+  flex: 1 1 215px;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.login-source-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.login-source-types label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

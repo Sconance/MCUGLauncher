@@ -54,10 +54,10 @@ export function isTauri(): boolean {
 
 /**
  * `npm run dev:demo` / `npm run build:demo`（`vite --mode demo`）时为 true。
- * 标记由 vite 插件写进 index.html，dev 与 build 行为一致。
+ * 由 Vite 在构建时确定，正式包不包含模拟后端。
  */
 export function isDemoMode(): boolean {
-  return typeof window !== "undefined" && window.__MCUGL_DEMO__ === true;
+  return import.meta.env.MODE === "demo";
 }
 
 /** 是否有一条可用的后端（真实内核 IPC 或演示传输）。 */
@@ -118,7 +118,7 @@ const demoTransport: KernelTransport = {
 };
 
 function createClient() {
-  if (isDemoMode()) {
+  if (import.meta.env.MODE === "demo") {
     return createKernel({ transport: demoTransport });
   }
   return createKernel({ transport: kernelTransport() ?? undefined });

@@ -7,13 +7,12 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{
     LiquidGlassRuntimeInfo,
     frontend::{Frontend, FrontendInfo, FrontendState, KERNEL_API_VERSION, KERNEL_PROTOCOL},
     liquid_glass_runtime_info,
-    state::Backend,
 };
 
 /// 与 `lib.rs` 中 `generate_handler!` 注册的命令一一对应（snake_case）。
@@ -36,6 +35,11 @@ pub const METHODS: &[&str] = &[
     "read_cape",
     "export_skin",
     "start_login",
+    "start_third_party_login",
+    "list_login_sources",
+    "add_login_source",
+    "update_login_source",
+    "remove_login_source",
     "get_login_session",
     "select_login_profile",
     "cancel_login",
@@ -92,18 +96,8 @@ pub const METHODS: &[&str] = &[
     "save_recommendations",
 ];
 
-/// 演示后端里明确返回 `UNSUPPORTED` 的命令。真实内核接入后逐条删掉即可，
-/// `capabilities` 会随之自动变成 `true`。
-const DEMO_UNSUPPORTED: &[&str] = &[
-    "backup_saves",
-    "restore_save",
-    "apply_uninstall",
-    "clone_instance",
-    "export_instance",
-    "check_updates",
-    "preview_updates",
-    "apply_updates",
-];
+/// 所有参数组合都不支持的命令。部分支持的命令按请求参数返回错误。
+const UNSUPPORTED: &[&str] = &["check_updates", "preview_updates", "apply_updates"];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,7 +113,7 @@ pub struct KernelManifest {
     pub protocol: &'static str,
     pub api_version: &'static str,
     pub app_version: String,
-    /// 当前后端实现：`demo` = 演示数据，能力见 `capabilities`。
+    /// 桌面后端标识，具体能力见 `capabilities`。
     pub backend: &'static str,
     pub transports: &'static [&'static str],
     pub methods: &'static [&'static str],
@@ -135,26 +129,17 @@ pub struct KernelManifest {
 }
 
 #[tauri::command]
-pub fn kernel_manifest(
-    backend: State<'_, Backend>,
-    frontend: State<'_, FrontendState>,
-) -> KernelManifest {
+pub fn kernel_manifest(app: AppHandle, frontend: State<'_, FrontendState>) -> KernelManifest {
     let capabilities = METHODS
         .iter()
-        .map(|method| (*method, !DEMO_UNSUPPORTED.contains(method)))
+        .map(|method| (*method, !UNSUPPORTED.contains(method)))
         .collect();
-    // 与界面显示的产品版本保持一致（demo 数据里是 0.22.3，Cargo 版本只是脚手架版本）。
-    let app_version = backend
-        .data
-        .lock()
-        .map(|data| data.state.app_version.clone())
-        .unwrap_or_default();
     let current_frontend = frontend.current();
     KernelManifest {
         protocol: KERNEL_PROTOCOL,
         api_version: KERNEL_API_VERSION,
-        app_version,
-        backend: "demo",
+        app_version: app.package_info().version.to_string(),
+        backend: "native",
         transports: &["tauri-ipc"],
         methods: METHODS,
         events: &[],
@@ -226,7 +211,7 @@ mod tests {
 
     #[test]
     fn every_unsupported_method_exists() {
-        for method in DEMO_UNSUPPORTED {
+        for method in UNSUPPORTED {
             assert!(
                 METHODS.contains(method),
                 "capabilities 里的 {method} 不在方法表中"
@@ -236,16 +221,17 @@ mod tests {
 
     #[test]
     fn manifest_only_lists_real_methods() {
-        assert_eq!(METHODS.len(), 72);
+        assert_eq!(METHODS.len(), 77);
         assert!(
             METHODS.windows(4).any(
                 |methods| methods == ["read_avatar", "read_cape", "export_skin", "start_login"]
             )
         );
-        // 19 项 → 12 项：本轮接通了直连服务器启动、服务器探测、离线皮肤、
-        // 数据源测试、窗口重置、目录打开与密钥校验。
-        assert_eq!(DEMO_UNSUPPORTED.len(), 8);
+        assert_eq!(
+            UNSUPPORTED,
+            ["check_updates", "preview_updates", "apply_updates"]
+        );
         assert!(METHODS.contains(&"save_launch_options"));
-        assert!(!DEMO_UNSUPPORTED.contains(&"save_launch_options"));
+        assert!(!UNSUPPORTED.contains(&"save_launch_options"));
     }
 }

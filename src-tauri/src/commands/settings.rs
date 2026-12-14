@@ -13,13 +13,13 @@ pub use super::launch::scan_java;
 use super::{EVENT_SETTINGS_CHANGED, emit};
 use crate::{
     DEVICE_OS,
-    demo::StateResource,
     launcher_config::LauncherConfig,
     local_instances,
     model::{
         ApiError, AppSettingsPatch, DataSourceSet, InstanceCatalogInfo, KeyResultInfo,
         ResourceKeyInfo, SavedInfo, SystemInfoInfo, TestResultInfo,
     },
+    runtime::StateResource,
     state::Backend,
 };
 
@@ -84,6 +84,7 @@ pub fn save_settings(
     patch: AppSettingsPatch,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if let Some(ram) = patch.ram
         && !(512..=65536).contains(&ram)
     {
@@ -195,6 +196,7 @@ pub fn remove_game_root(
     root: String,
     expected_revision: u64,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     remove_registered_root(&backend, root, expected_revision)
 }
 
@@ -528,17 +530,17 @@ pub fn open_folder(
 /// 读取启动器运行日志。
 #[tauri::command]
 pub fn read_log(backend: State<'_, Backend>) -> String {
-    backend.data.lock().unwrap().log.clone()
+    backend.data.lock().unwrap().read_log()
 }
 
 /// 读取运行环境信息。
 #[tauri::command]
-pub fn get_system_info(backend: State<'_, Backend>) -> SystemInfoInfo {
+pub fn get_system_info(app: AppHandle, backend: State<'_, Backend>) -> SystemInfoInfo {
     let root = backend.data.lock().unwrap().state.config.root().to_owned();
     SystemInfoInfo {
-        app: "0.22.3".into(),
-        dotnet: ".NET 8.0.11".into(),
-        webview: "WebView2 130.0.2849.68".into(),
+        app: app.package_info().version.to_string(),
+        dotnet: String::new(),
+        webview: tauri::webview_version().unwrap_or_default(),
         os: DEVICE_OS.into(),
         root,
         data: backend.config_dir().to_string_lossy().into_owned(),

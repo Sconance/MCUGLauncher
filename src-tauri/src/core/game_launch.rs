@@ -70,6 +70,7 @@ pub struct LaunchOptions<'a> {
     pub natives_fallback_dir: Option<&'a Path>,
     pub java: &'a JavaRuntime,
     pub player: &'a PlayerProfile,
+    pub java_agent: Option<OsString>,
     pub ram_mb: u32,
     pub width: u32,
     pub height: u32,
@@ -273,6 +274,7 @@ pub(crate) fn prepare_launch(
     command
         .current_dir(&game_dir)
         .arg(format!("-Xmx{}M", options.ram_mb));
+    command.args(options.java_agent.iter());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -476,7 +478,7 @@ mod option_tests {
             ),
             (
                 "1.20.1",
-                serde_json::json!({"arguments": {"game": [{
+                serde_json::json!({"arguments": {"jvm": ["-cp", "${classpath}"], "game": [{
                     "rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}],
                     "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]
                 }]}}),
@@ -491,6 +493,11 @@ mod option_tests {
             fs::write(version_dir.join(format!("{id}.json")), metadata.to_string()).unwrap();
             fs::write(version_dir.join(format!("{id}.jar")), b"").unwrap();
             let version = VersionProfile::resolve(&versions, id).unwrap();
+            let jar = root.path().join("认证 缓存").join("authlib-injector.jar");
+            fs::create_dir_all(jar.parent().unwrap()).unwrap();
+            fs::write(&jar, b"").unwrap();
+            let url = "https://example.org/api/yggdrasil";
+            let java_agent = super::super::external_auth::injector::java_agent_argument(&jar, url);
             let prepared = prepare_launch(
                 &version,
                 LaunchOptions {
@@ -499,6 +506,7 @@ mod option_tests {
                     natives_fallback_dir: None,
                     java: &java,
                     player: &player,
+                    java_agent: Some(java_agent),
                     ram_mb: 4096,
                     width: 1280,
                     height: 720,
@@ -516,6 +524,12 @@ mod option_tests {
                 .collect();
             assert_eq!(prepared.command.get_program(), java.executable.as_os_str());
             assert!(args.contains(&"-Xmx4096M"));
+            assert!(jar.is_absolute());
+            let agent = format!("-javaagent:{}={url}", jar.display());
+            assert!(
+                args.iter().position(|arg| *arg == agent.as_str()).unwrap()
+                    < args.iter().position(|arg| *arg == "-cp").unwrap()
+            );
             assert!(
                 args.windows(2)
                     .any(|pair| pair == ["-Dlabel=two words", "example.Main"])

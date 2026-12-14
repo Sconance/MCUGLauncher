@@ -1,3 +1,4 @@
+import { LOGIN_SOURCES } from "../config/loginSources";
 import { useEffect, useRef, useState } from "react";
 import navAccount from "../assets/icons/nav/nav-account.svg";
 import navMicrosoft from "../assets/icons/nav/nav-microsoft.svg";
@@ -12,7 +13,7 @@ import trashIcon from "../assets/icons/ui/trash.svg";
 import * as accounts from "../api/commands/accounts";
 import { pickFile } from "../api/commands/pathPicker";
 import { openExternalUrl } from "../api/shellBridge";
-import { AppInput } from "../components/AppInput";
+import { AppInput, AppSelect } from "../components/AppInput";
 import Modal from "../components/Modal";
 import SkinAvatar from "../components/SkinAvatar";
 import SkinPreviewModal from "../components/SkinPreviewModal";
@@ -28,25 +29,27 @@ import {
   loadAccountAvatar,
   setCachedAccountAvatar,
 } from "../utils/accountAvatarCache";
+import LoginSourceManager, { type LoginSourceLibrary } from "./LoginSourceManager";
 import "./AccountPage.css";
 
-type AccountSource = "all" | "microsoft" | "offline" | "mua";
-type AddAccountTab = "offline" | "microsoft" | "mua";
+type AccountSource = "all" | "microsoft" | "offline" | "external";
+type AddAccountTab = "offline" | "microsoft" | "external";
 type AccountView = "grid" | "list";
-type MicrosoftAttempt = { sessionId?: string };
+type LoginAttempt = { sessionId?: string; source: "microsoft" | "external" };
+type LoginProfile = { id: string; name: string };
 type DeviceCode = Extract<LoginSessionInfo, { state: "awaitingAuthorization" }>;
 
 const SOURCES: { key: AccountSource; label: string; icon: string }[] = [
   { key: "all", label: "全部来源", icon: navAccount },
   { key: "offline", label: "离线模式", icon: navOffline },
   { key: "microsoft", label: "微软账户", icon: navMicrosoft },
-  { key: "mua", label: "MUA 账户", icon: navMua },
+  { key: "external", label: "外置登录", icon: navMua },
 ];
 
 const ADD_TABS: { key: AddAccountTab; label: string; icon: string }[] = [
   { key: "offline", label: "离线模式", icon: navOffline },
   { key: "microsoft", label: "微软账户", icon: navMicrosoft },
-  { key: "mua", label: "MUA 账户", icon: navMua },
+  { key: "external", label: "外置登录", icon: navMua },
 ];
 
 const NAV_GROUPS: NavItem[][] = [
@@ -63,7 +66,7 @@ function sourceLabel(source: AccountSource): string {
 
 function modeLabel(mode: string): string {
   if (mode === "microsoft") return "正版账号 · 在线验证";
-  if (mode === "mua") return "MUA 账号 · 外置登录";
+  if (mode === "external") return "外置登录账号";
   return "离线账号 · 本地启动";
 }
 
@@ -82,10 +85,21 @@ export default function AccountPage() {
   const [addTab, setAddTab] = useState<AddAccountTab>("offline");
   const [offlinePlayer, setOfflinePlayer] = useState("");
   const [offlineBusy, setOfflineBusy] = useState(false);
-  const [muaAccount, setMuaAccount] = useState("");
-  const [muaPassword, setMuaPassword] = useState("");
+  const [externalAccount, setExternalAccount] = useState("");
+  const [externalPassword, setExternalPassword] = useState("");
+  const [loginSourceId, setLoginSourceId] = useState("");
+  const [sourceLibrary, setSourceLibrary] = useState<LoginSourceLibrary>({ status: "loading" });
+  const [sourceLoadVersion, setSourceLoadVersion] = useState(0);
+  const [manageSourcesOpen, setManageSourcesOpen] = useState(false);
+  const usesPresetSources = sourceLibrary.status === "ready" && sourceLibrary.sources.length === 0;
+  const loginSources = sourceLibrary.status === "ready"
+    ? (usesPresetSources ? LOGIN_SOURCES : sourceLibrary.sources)
+    : [];
+  const loginSource = loginSources.find((item) => item.id === loginSourceId) ?? loginSources[0];
+  const [profiles, setProfiles] = useState<LoginProfile[]>([]);
+  const [selectingProfile, setSelectingProfile] = useState(false);
   const [deviceCode, setDeviceCode] = useState<DeviceCode | null>(null);
-  const [microsoftBusy, setMicrosoftBusy] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [accountAvatars, setAccountAvatars] = useState<Record<string, AvatarInfo>>(() =>
     getAllCachedAccountAvatars(),
@@ -98,7 +112,26 @@ export default function AccountPage() {
     cape: string | null;
     loading: boolean;
   } | null>(null);
-  const attempt = useRef<MicrosoftAttempt | null>(null);
+  const attempt = useRef<LoginAttempt | null>(null);
+
+  const reloadLoginSources = () => {
+    setSourceLibrary({ status: "loading" });
+    setSourceLoadVersion((version) => version + 1);
+  };
+
+  useEffect(() => {
+    if (!addOpen || addTab !== "external") return;
+    let cancelled = false;
+    void accounts.listLoginSources().then(
+      (sources) => {
+        if (!cancelled) setSourceLibrary({ status: "ready", sources });
+      },
+      (error: unknown) => {
+        if (!cancelled) setSourceLibrary({ status: "error", message: errorText(error) });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [addOpen, addTab, sourceLoadVersion]);
 
   const storeAccountAvatar = (accountId: string, info: AvatarInfo) => {
     setCachedAccountAvatar(accountId, info);
@@ -165,6 +198,8 @@ export default function AccountPage() {
   const openAdd = () => {
     setModalStatus("");
     setOfflinePlayer("");
+    setExternalAccount("");
+    setSourceLibrary({ status: "loading" });
     setAddTab(source === "all" ? "offline" : source);
     setAddOpen(true);
   };
@@ -207,30 +242,51 @@ export default function AccountPage() {
   };
 
   const closeAdd = () => {
-    const sessionId = attempt.current?.sessionId;
+    const current = attempt.current;
+    const sessionId = current?.sessionId;
     attempt.current = null;
     setAddOpen(false);
+    setExternalPassword("");
+    setProfiles([]);
+    setSelectingProfile(false);
     setDeviceCode(null);
-    setMicrosoftBusy(false);
+    setLoginBusy(false);
     if (sessionId) {
       void accounts.cancelLogin(sessionId).then(async (session) => {
-        if (session.state === "cancelled") notify("微软登录已取消。");
+        if (session.state === "cancelled") notify(current?.source === "external" ? "外置登录已取消。" : "微软登录已取消。");
         if (session.state === "succeeded") await refreshState();
       }).catch((error: unknown) => notify(errorText(error)));
     }
   };
 
-  const loginMicrosoft = async (close: () => void) => {
+  const login = async (mode: LoginAttempt["source"], close: () => void) => {
     if (attempt.current) return;
-    const current: MicrosoftAttempt = {};
+    const external = mode === "external";
+    const externalSource = external ? loginSource : undefined;
+    if (external && !externalSource) return;
+    const usesPassword = externalSource?.authType === "yggdrasil";
+    if (usesPassword && (!externalAccount.trim() || !externalPassword)) {
+      setModalStatus("请填写账号和密码。");
+      return;
+    }
+    const current: LoginAttempt = { source: mode };
     attempt.current = current;
-    setMicrosoftBusy(true);
-    setModalStatus("正在向微软申请设备码…");
+    setLoginBusy(true);
+    setModalStatus(external ? (usesPassword ? "正在验证外置账号…" : "正在申请设备码…") : "正在向微软申请设备码…");
     try {
-      let session = await accounts.startLogin("microsoft");
+      let request: Promise<LoginSessionInfo>;
+      if (externalSource) {
+        const { id: _id, ...sourceInput } = externalSource;
+        request = accounts.startThirdPartyLogin(sourceInput, usesPassword ? externalAccount.trim() : undefined, usesPassword ? externalPassword : undefined);
+      } else {
+        request = accounts.startLogin("microsoft");
+      }
+      if (usesPassword) setExternalPassword("");
+      let session = await request;
       const sessionId = session.authSessionId;
       if (attempt.current !== current) {
-        await accounts.cancelLogin(sessionId);
+        const cancelled = await accounts.cancelLogin(sessionId);
+        if (cancelled.state === "succeeded") await refreshState();
         return;
       }
       current.sessionId = sessionId;
@@ -238,7 +294,20 @@ export default function AccountPage() {
         setDeviceCode(session);
         setModalStatus("正在等待浏览器授权…");
       }
+      let showedProfiles = false;
       while (session.state === "awaitingAuthorization" || session.state === "awaitingProfile") {
+        if (external && !showedProfiles && session.state === "awaitingProfile") {
+          showedProfiles = true;
+          setModalStatus("");
+          setDeviceCode(null);
+          const choices = session.profiles.filter((profile): profile is LoginProfile =>
+            typeof profile === "object" && profile !== null
+            && "id" in profile && typeof profile.id === "string"
+            && "name" in profile && typeof profile.name === "string",
+          );
+          if (choices.length === 0) throw new Error("外置登录服务未返回可用角色。");
+          setProfiles(choices);
+        }
         await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
         if (attempt.current !== current) return;
         session = await accounts.getLoginSession(sessionId);
@@ -247,6 +316,8 @@ export default function AccountPage() {
 
       current.sessionId = undefined;
       setDeviceCode(null);
+      setProfiles([]);
+      setSelectingProfile(false);
       switch (session.state) {
         case "succeeded":
           try {
@@ -255,45 +326,45 @@ export default function AccountPage() {
             await Promise.all([refreshState(), refreshAvatar()]);
           }
           if (attempt.current !== current) return;
-          setSource("microsoft");
-          notify("微软账号已添加并选中。");
+          setSource(mode);
+          notify(external ? "外置账号已添加并选中。" : "微软账号已添加并选中。");
           close();
           break;
         case "failed":
           setModalStatus(session.error.message);
           break;
         case "cancelled":
-          setModalStatus("微软登录已取消。");
+          setModalStatus(external ? "外置登录已取消。" : "微软登录已取消。");
           break;
         case "expired":
-          setModalStatus("微软设备码已过期，请重新登录。");
+          setModalStatus(external ? "外置登录会话已过期，请重新登录。" : "微软设备码已过期，请重新登录。");
           break;
       }
     } catch (error) {
       if (attempt.current !== current) return;
       if (current.sessionId) void accounts.cancelLogin(current.sessionId).catch(() => {});
       setDeviceCode(null);
+      setProfiles([]);
+      setSelectingProfile(false);
       setModalStatus(errorText(error));
     } finally {
       if (attempt.current === current) {
         attempt.current = null;
-        setMicrosoftBusy(false);
+        setLoginBusy(false);
       }
     }
   };
 
-  const loginMua = async (close: () => void) => {
-    if (muaAccount.trim().length === 0 || muaPassword.length === 0) {
-      setModalStatus("请填写 MUA 账号和密码。");
-      return;
-    }
-    setModalStatus("正在登录 MUA…");
+  const selectExternalProfile = async (profileId: string) => {
+    const current = attempt.current;
+    if (!current?.sessionId || selectingProfile) return;
+    setSelectingProfile(true);
+    setModalStatus("正在保存外置角色…");
     try {
-      await accounts.startLogin("mua", muaAccount.trim(), muaPassword);
-      notify("登录会话已创建。");
-      setSource("mua");
-      close();
+      await accounts.selectLoginProfile(current.sessionId, profileId);
     } catch (error) {
+      if (attempt.current !== current) return;
+      setSelectingProfile(false);
       setModalStatus(errorText(error));
     }
   };
@@ -603,12 +674,12 @@ export default function AccountPage() {
         }}
       </SplitPage>
 
-      {addOpen ? (
+      {addOpen && !manageSourcesOpen ? (
         <Modal width={460} onClose={closeAdd}>
           {(close) => (
             <div className="account-add-modal">
               <div className="account-add-head">
-                <h2 className="account-add-heading">{deviceCode ? "微软设备码登录" : "添加账号"}</h2>
+                <h2 className="account-add-heading">{deviceCode ? (addTab === "external" ? "外置设备码登录" : "微软设备码登录") : "添加账号"}</h2>
                 <button
                   type="button"
                   className="account-add-close"
@@ -644,7 +715,7 @@ export default function AccountPage() {
                       onClick={() => {
                         void openExternalUrl(deviceCode.authorizationUrl)
                           .then((opened) => {
-                            if (!opened) notify("无法打开微软登录页。");
+                            if (!opened) notify("无法打开登录页。");
                           })
                           .catch((error: unknown) => notify(errorText(error)));
                       }}
@@ -652,6 +723,21 @@ export default function AccountPage() {
                       打开浏览器
                     </button>
                   </div>
+                </section>
+              ) : profiles.length > 0 ? (
+                <section className="account-add-panel" aria-label="选择角色">
+                  <p>请选择 Minecraft 角色。</p>
+                  {profiles.map((profile) => (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      className="btn ghost"
+                      disabled={selectingProfile}
+                      onClick={() => void selectExternalProfile(profile.id)}
+                    >
+                      {profile.name}
+                    </button>
+                  ))}
                 </section>
               ) : (
                 <div className="account-add-form">
@@ -665,8 +751,13 @@ export default function AccountPage() {
                           role="tab"
                           aria-selected={addTab === tab.key}
                           className={`account-add-tab${addTab === tab.key ? " is-active" : ""}`}
-                          disabled={microsoftBusy}
+                          disabled={loginBusy}
                           onClick={() => {
+                            if (tab.key === "external" && addTab !== "external") {
+                              setSourceLibrary({ status: "loading" });
+                              setExternalAccount("");
+                              setExternalPassword("");
+                            }
                             setAddTab(tab.key);
                             setModalStatus("");
                           }}
@@ -704,7 +795,7 @@ export default function AccountPage() {
                         <button
                           type="button"
                           className="btn primary"
-                          disabled={microsoftBusy || offlineBusy}
+                          disabled={loginBusy || offlineBusy}
                           onClick={() => void createOfflineAccount(close)}
                         >
                           {offlineBusy ? "正在创建…" : "添加离线账号"}
@@ -720,37 +811,89 @@ export default function AccountPage() {
                         <button
                           type="button"
                           className="btn primary"
-                          disabled={microsoftBusy}
-                          onClick={() => void loginMicrosoft(close)}
+                          disabled={loginBusy}
+                          onClick={() => void login("microsoft", close)}
                         >
-                          {microsoftBusy ? "正在申请设备码…" : "登录微软账号"}
+                          {loginBusy ? "正在申请设备码…" : "登录微软账号"}
                         </button>
                       </div>
                     </section>
                   ) : null}
 
-                  {addTab === "mua" ? (
+                  {addTab === "external" ? (
                     <section className="account-add-panel" role="tabpanel">
-                      <p className="muted">使用外置登录账号；存在多个角色时会显示角色选择。</p>
-                      <AppInput
-                        placeholder="MUA 账号"
-                        value={muaAccount}
-                        onChange={(event) => setMuaAccount(event.target.value)}
-                      />
-                      <AppInput
-                        type="password"
-                        placeholder="密码"
-                        value={muaPassword}
-                        onChange={(event) => setMuaPassword(event.target.value)}
-                      />
+                      <div className="account-add-head">
+                        <label className="account-add-label" htmlFor={loginSource ? "external-login-source" : undefined}>登录来源</label>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={loginBusy}
+                          onClick={() => {
+                            setExternalAccount("");
+                            setExternalPassword("");
+                            setModalStatus("");
+                            setManageSourcesOpen(true);
+                          }}
+                        >
+                          管理来源
+                        </button>
+                      </div>
+                      {sourceLibrary.status === "loading" ? <p className="muted" role="status">正在读取登录来源…</p> : null}
+                      {sourceLibrary.status === "error" ? (
+                        <>
+                          <p className="status" role="alert">无法读取登录来源：{sourceLibrary.message}</p>
+                          <div className="account-add-actions">
+                            <button type="button" className="btn ghost" onClick={reloadLoginSources}>重试</button>
+                          </div>
+                        </>
+                      ) : null}
+                      {loginSource ? (
+                        <AppSelect
+                          id="external-login-source"
+                          aria-label="登录来源"
+                          value={loginSource.id}
+                          disabled={loginBusy}
+                          onChange={(event) => {
+                            setLoginSourceId(event.target.value);
+                            setExternalAccount("");
+                            setExternalPassword("");
+                            setModalStatus("");
+                          }}
+                        >
+                          {loginSources.map((item) => (
+                            <option key={item.id} value={item.id}>{item.name}{usesPresetSources ? "（预置）" : ""}</option>
+                          ))}
+                        </AppSelect>
+                      ) : null}
+                      {loginSource?.authType === "yggdrasil" ? (
+                        <>
+                          <AppInput
+                            aria-label="外置账号"
+                            placeholder="账号"
+                            autoComplete="username"
+                            value={externalAccount}
+                            disabled={loginBusy}
+                            onChange={(event) => setExternalAccount(event.target.value)}
+                          />
+                          <AppInput
+                            aria-label="密码"
+                            type="password"
+                            placeholder="密码"
+                            autoComplete="current-password"
+                            value={externalPassword}
+                            disabled={loginBusy}
+                            onChange={(event) => setExternalPassword(event.target.value)}
+                          />
+                        </>
+                      ) : null}
                       <div className="account-add-actions">
                         <button
                           type="button"
                           className="btn primary"
-                          disabled={microsoftBusy}
-                          onClick={() => void loginMua(close)}
+                          disabled={loginBusy || !loginSource}
+                          onClick={() => void login("external", close)}
                         >
-                          登录 MUA
+                          {loginSource?.authType === "oauth" ? "获取设备码" : "登录"}
                         </button>
                       </div>
                     </section>
@@ -762,6 +905,14 @@ export default function AccountPage() {
             </div>
           )}
         </Modal>
+      ) : null}
+
+      {manageSourcesOpen ? (
+        <LoginSourceManager
+          library={sourceLibrary}
+          onReload={reloadLoginSources}
+          onClose={() => setManageSourcesOpen(false)}
+        />
       ) : null}
 
       {deleteTarget ? (

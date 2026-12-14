@@ -5,23 +5,13 @@ import process from "node:process";
 
 const host = process.env.TAURI_DEV_HOST;
 
-/** 演示模式标记：写进 index.html，dev 与 build 的行为完全一致。 */
-const DEMO_FLAG = '<script>window.__MCUGL_DEMO__ = true;</script>';
-
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const demo = mode === "demo";
 
   return {
-    plugins: [
-      react(),
-      {
-        name: "mcugl-demo-flag",
-        transformIndexHtml(html) {
-          return demo ? html.replace("<head>", `<head>${DEMO_FLAG}`) : html;
-        },
-      },
-    ],
+    plugins: [react()],
+    build: { outDir: demo ? "dist-demo" : "dist" },
 
     // `@mcugl/frontpack-sdk` 为零依赖纯 ESM，排除预构建避免本地同步 dist 后命中旧缓存导致白屏。
     optimizeDeps: {

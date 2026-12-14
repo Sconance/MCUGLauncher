@@ -1,6 +1,6 @@
 //! 账号头像解析与离线皮肤本地缓存。
 //!
-//! 真实皮肤文件读写与 base64 编码独立于 `demo.rs` 和全局状态锁：
+//! 真实皮肤文件读写与 base64 编码独立于 全局状态锁：
 //! - `AvatarCache` 只在极短的临界区内比对 `(path, len, modified)` 缓存键，
 //!   磁盘读取、PNG 校验和 base64 编码均在无锁状态下完成；
 //! - 文件内容变更（体积或修改时间变化）时自动刷新缓存；
@@ -350,6 +350,7 @@ pub fn fallback_avatar(player: &str, account_kind: &str) -> AvatarInfo {
     let label = match account_kind {
         "microsoft" => "正版账号 · 在线验证",
         "mua" => "MUA 账号 · 外置登录",
+        "external" => "外置登录账号",
         _ => "离线账号 · 本地启动",
     };
     AvatarInfo {

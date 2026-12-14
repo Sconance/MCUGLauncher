@@ -13,10 +13,10 @@ export type {
   GameSessionInfo, InstanceCatalogInfo, InstanceInfo, JavaInfo, KeyResultInfo,
   LauncherOverview,
   LaunchAcceptedInfo, LaunchOptionsInfo, LaunchSettings, LoaderListInfo,
-  LoginSessionInfo, ModInfo, MuaProfileInfo, PackPreviewInfo, QuoteInfo,
+  LoginSessionInfo, LoginSourceInfo, ModInfo, MuaProfileInfo, PackPreviewInfo, QuoteInfo,
   RecommendationInfo, ResourceKeyInfo, ResourceVersionInfo, ResourceVersionsInfo,
   SavedInfo, SavedServerInfo, SaveBackupInfo, ServerPingInfo, SettingsInfo,
-  TaskInfo, TestResultInfo, UninstallPreviewInfo, VanillaVersionInfo,
+  SourcePresetInput, TaskInfo, TestResultInfo, UninstallPreviewInfo, VanillaVersionInfo,
   VersionChoice, VersionGroupInfo,
 } from "./generated";
 

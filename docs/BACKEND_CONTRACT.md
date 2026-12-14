@@ -2,7 +2,7 @@
 
 > 本文记录当前 V2 接口，是前后端实现的基准。设计原则与迁移验收记录见 [BACKEND_V2.md](BACKEND_V2.md)。
 
-前端只通过 `@tauri-apps/api/core` 的 `invoke` 调用后端：**所有读取与写入都是命令**。前端不依赖事件推送；需要刷新时由页面在命令返回后调用对应的查询命令。事件仅作为后端可选的通知能力保留。
+前端通过 `src/api/commands/` 和 `@mcugl/frontpack-sdk` 调用后端。**所有读取与写入都是命令**。前端不依赖事件推送；需要刷新时由页面在命令返回后调用对应的查询命令。事件仅作为后端可选的通知能力保留。
 
 本文档是唯一的契约清单：改动命令名、参数或事件时必须同步修改本文档、`src/api/commands/*.ts` 与 `src/types/launcher.ts`。
 
@@ -14,11 +14,17 @@
 
 DTO 的结构以 [schemas/](../schemas/) 下的领域 Schema 为单一机器可读来源；TypeScript 通过生成文件消费 Schema，Rust 通过 Typify 在编译期生成类型，本文档只描述命令语义。
 
-## 当前演示能力限制
+## 通用第三方登录
 
-OptiFine、LiteLoader 等加载器的安装和启动、MUA 登录、存档备份恢复、实例卸载/克隆/导出、内容更新和部分计划执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。
+Yggdrasil 密码登录与 OAuth 设备码登录已接入桌面账号登录。登录成功后可使用保存的外置账号启动游戏。[登录后端实现](dcg/2026-12-09-third-party-login-backend.md) · [外置账号启动实现](dcg/2026-12-12-external-login-launch.md)
 
-任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。演示队列仅在内存中保存，重启重置。
+OAuth 来源可以在本地 `login-sources.json` 中保存可选的 `clientId`、`scope`、`deviceCodePath` 和 `tokenPath`。登录调用可以逐字段覆盖预设。存储格式兼容原有的 `schemaVersion: 1` 文件。[预设字段与默认行为](dcg/2026-12-09-third-party-login-backend.md)
+
+## 桌面内核能力限制
+
+OptiFine、LiteLoader 等加载器的安装和启动、内容更新检查与执行尚未接入真实内核，相应命令返回结构化 `UNSUPPORTED` 错误，操作不会执行。外置登录（Yggdrasil / OAuth）已通过 `start_third_party_login` 接入，`start_login` 的 `provider = mua` 仍返回 `UNSUPPORTED`。
+
+任务状态使用小写 `queued`、`running`、`paused`、`cancelling`、`succeeded`、`failed`、`cancelled`；`allowedActions` 是后端计算的可执行动作。提交阶段禁止中断，取消请求不等于清理完成，终态才可删除。未知任务返回 `NOT_FOUND`，非法转换返回 `CONFLICT`。任务队列仅在内存中保存，重启重置。
 
 `TaskInfo` 包含 `kind`、可空 `instanceId`、`status`、`phase`、可空结构化 `progress`、`allowedActions`、可空 `error/result` 以及 UTC RFC3339 的 `createdAt/updatedAt`。未知总量使用 `progress.total = null`，前端显示不确定进度，不伪造百分比。
 
@@ -58,8 +64,12 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线和微软账号。提交后返回会话与准备任务 ID |
+| `launch_game` | `instanceId`, `accountId` | `LaunchAcceptedInfo` | 启动当前目录中的原版、NeoForge、Forge、Fabric 或 Quilt 实例，支持离线、微软和外置账号。提交后返回会话与准备任务 ID |
 | `launch_to_server` | `instanceId`, `accountId`, `serverAddress` | `LaunchAcceptedInfo` | 按指定服务器地址直连启动实例，临时覆盖该次启动的目标服务器地址 |
+
+两种启动命令均从所选外置账号的本地记录读取 `apiUrl`，并从系统凭据库读取 access token。后端使用账号的角色名和 UUID 构造游戏参数，`user_type` 为 `mojang`。旧记录缺少 `apiUrl` 时，启动请求返回 `AUTH_REQUIRED`，提示“请重新登录该外置账号”。缺少有效格式的凭据时，准备任务报认证错误。启动前直接使用已保存的令牌，令牌是否仍可用由游戏连接认证服务时判定。
+
+准备任务校验 `<config_dir>/authlib-injector/authlib-injector-1.2.7.jar`。缓存缺失或校验失败时从官方 GitHub Release 下载，校验 344,477 字节的文件大小与发布摘要 SHA-256，随后通过同目录临时文件原子替换。请求超时为 30 秒，最多读取预期长度加 1 字节。失败消息提供本地缓存路径和手动放置提示。后端在 classpath 前传入单个 JVM 参数 `-javaagent:<JAR 绝对路径>=<apiUrl>`。[官方发布资产](https://github.com/yushijinhun/authlib-injector/releases/expanded_assets/v1.2.7)
 
 ### 服务器
 
@@ -91,7 +101,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 设备码阶段返回 `authSessionId`、`authorizationUrl` 和 `userCode`。浏览器打开 `authorizationUrl`，需要时粘贴 `userCode`。后端按 Microsoft 提供的间隔轮询，`slow_down` 后增加五秒。授权后自动完成 Xbox 和 Minecraft 认证、检查权益并保存 Java 档案，返回 `succeeded { authSessionId, accountId }`。授权拒绝和认证错误返回 `failed` 与结构化错误，设备码失效返回 `expired`。会话存在于内存，进程重启会清除。只要取消先于账号保存，正在途中的网络请求就不会导致迟到的账号写入。当前账号通过 `select_account` 切换。
 
-与 `mcuglauncher.conf.json` 同目录的 `accounts.json` 保存账号记录数组。每条记录包含 `id`、`kind`（`offline` 或 `microsoft`）、`player`、`uuid`。账号列表通过同目录临时文件原子替换。启动时仅在新文件缺失时迁移旧 `microsoft-accounts.json`，保留旧文件和微软账号 ID。若列表没有离线账号，启动时创建并保存 `LocalPlayer`。当前选择由配置中的 `activeAccountId` 保存，旧版默认离线账号的选择会迁移到新的 `LocalPlayer` ID。
+与 `mcuglauncher.conf.json` 同目录的 `accounts.json` 保存账号记录数组。每条记录包含 `id`、`kind`（`offline`、`microsoft` 或 `external`）、`player`、`uuid`。外置账号还保存规范化后的 `apiUrl` 和它的 SHA-256 `sourceId`，令牌保存在系统凭据库。账号列表通过同目录临时文件原子替换。启动时仅在新文件缺失时迁移旧 `microsoft-accounts.json`，保留旧文件和微软账号 ID。若列表没有离线账号，启动时创建并保存 `LocalPlayer`。当前选择由配置中的 `activeAccountId` 保存，旧版默认离线账号的选择会迁移到新的 `LocalPlayer` ID。
 
 离线用户名须为 1–16 位 ASCII 字母、数字或下划线，使用与离线启动相同的校验。非法名称返回 `VALIDATION_ERROR`，列表已有同名（区分大小写）或同 UUID 的账号则返回 `CONFLICT`。ID 使用 `offline:<uuid>`，UUID 由 `OfflinePlayer:<player>` 派生。创建后可通过 `select_account` 选用。
 
@@ -109,7 +119,7 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 | `test_data_source` | `name`, `url` | `TestResultInfo` | 测试数据源 |
 | `reset_window` | — | `SavedInfo` | 恢复默认窗口尺寸 |
 | `open_folder` | `kind` | `SavedInfo` | 打开目录（`root`/`config`/`saves`/`version`） |
-| `read_log` | — | `string` | 读取启动器日志 |
+| `read_log` | — | `string` | 本次运行最近 500 条启动器记录，游戏进程日志另存于 `game-logs/` |
 | `get_system_info` | — | `SystemInfoInfo` | `os` 为二进制的目标操作系统标识，`data` 为实际的启动器配置目录 |
 | `verify_key` | `role`, `key` | `KeyResultInfo` | 校验社区/管理员密钥 |
 
@@ -125,11 +135,15 @@ const overview = await call<ResourceSnapshot<LauncherOverview>>("get_overview");
 
 ### 存档
 
+存档操作跟随当前选中实例的实际游戏目录。使用共享目录的实例共用备份，隔离实例各自保存。启动器识别 `saves/` 中含 `level.dat` 的世界，并在配置目录下写入 `backups/<游戏目录路径哈希>/save-<时间戳>/<世界名>/`。游戏目录移动后，旧备份仍在原哈希目录中。恢复遇到同名世界时，使用 `<世界名>-restored-<时间戳>`。列表查询不创建目录。
+
+备份、恢复、克隆、导出和卸载在阻塞线程执行。命令返回时操作已结束。启动器管理的游戏或任务仍在运行时会返回 `BUSY`。操作前也应关闭其他启动器打开的游戏。
+
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
 | `list_save_backups` | — | `SaveBackupInfo[]` | 存档备份列表 |
-| `backup_saves` | — | `SavedInfo` | 立即备份，推送 `toast` |
-| `restore_save` | `id`, `world` | `SavedInfo` | 从备份恢复 |
+| `backup_saves` | — | `SavedInfo` | 备份当前实例游戏目录中的全部世界 |
+| `restore_save` | `id`, `world` | `SavedInfo` | 恢复一个世界，同名时另存副本 |
 
 ### 任务与游戏
 
@@ -172,12 +186,12 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
 | `preview_uninstall` | `instanceId` | `UninstallPreviewInfo` | 生成绑定实例修订号、十分钟有效的计划 |
-| `apply_uninstall` | `planId` | `SavedInfo` | 校验计划后返回 `UNSUPPORTED`，不删除文件 |
+| `apply_uninstall` | `planId` | `SavedInfo` | 原生确认并复核计划后，移至游戏目录下的 `.mcugl-trash` |
 | `clone_instance` | `instanceId`, `displayName`, `saves?`, `servers?` | `SavedInfo` | 克隆实例 |
 | `export_instance` | `instanceId`, `path`, `servers?`, `saves?` | `SavedInfo` | 导出整合包 |
-| `check_updates` | `instanceId` | `ContentUpdatesInfo` | 检查内容更新 |
-| `preview_updates` | `checkId`, `projects?` | `ContentUpdatePreviewInfo` | 生成更新计划；演示后端返回 `UNSUPPORTED` |
-| `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；演示后端返回 `UNSUPPORTED` |
+| `check_updates` | `instanceId` | `ContentUpdatesInfo` | 检查内容更新，桌面端返回 `UNSUPPORTED` |
+| `preview_updates` | `checkId`, `projects?` | `ContentUpdatePreviewInfo` | 生成更新计划；桌面端返回 `UNSUPPORTED` |
+| `apply_updates` | `planId` | `SavedInfo` | 按计划执行更新；桌面端返回 `UNSUPPORTED` |
 | `toggle_mod` | `instanceId`, `modId`, `enabled` | `SavedInfo` | 按扫描返回的模组 ID 在 `.jar` 与 `.jar.disabled` 之间重命名，返回刷新键和操作后 ID |
 | `delete_mod` | `instanceId`, `modId` | `SavedInfo` | 删除磁盘文件，返回刷新键和已删除的 ID |
 | `read_launch_options` | `instanceId`, `requestId?` | `LaunchOptionsInfo` | 返回实例覆盖或当前全局默认值。继承时 `inherited=true` |
@@ -185,7 +199,7 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 
 查询和管理均要求实例已登记且版本目录存在。缺少 `mods/` 视为空列表，扫描时读取 JAR 元数据，无法读取时使用文件名。同一文件名的 ID 在重复扫描中保持稳定，重命名后的 ID 随 `SavedInfo.entityIds` 返回。重复设置当前启用状态成功。无效 ID 或不安全路径返回 `VALIDATION_ERROR`，实例或目标文件不存在返回 `NOT_FOUND`，切换目的文件已存在返回 `CONFLICT`，其他文件系统错误返回 `IO_ERROR`。成功的磁盘变更更新 `instanceMods` 修订号。读取刷新后的资源快照时重新扫描磁盘。
 
-实例启动选项保存到 `<config_dir>/launch-options.json`，与 `mcuglauncher.conf.json` 同目录。覆盖以实例 ID 为键，使用同目录临时文件原子替换。文件缺失、无法读取或损坏时，读取和游戏启动沿用全局默认。读取返回稳定的 `launch-{instanceId}` 令牌，回显 `requestId`（省略时使用实例 ID），并优先使用实例清单中的显示名。保存请求继续接收 `displayName`，实例名由实例清单管理。
+实例启动选项保存到 `<config_dir>/launch-options.json`，与 `mcuglauncher.conf.json` 同目录。覆盖以实例 ID 为键，使用同目录临时文件原子替换。文件缺失、无法读取或损坏时，读取和游戏启动沿用全局默认。读取返回稳定的 `launch-{instanceId}` 令牌，回显 `requestId`（省略时使用实例 ID），并优先使用实例清单中的显示名。显示名随启动设置保存，继承全局设置仍保留显示名。修改显示名不改变实例目录或 ID。
 
 保存要求实例存在且令牌匹配。空实例 ID、令牌错误、数值越界和 JVM 参数引号未闭合返回 `VALIDATION_ERROR`，实例不存在返回 `NOT_FOUND`，读写失败返回 `IO_ERROR`。省略 `inherit` 等同于 `false`。启用继承时仅删除该实例的覆盖，全局配置独立保存。
 
@@ -209,11 +223,17 @@ Modrinth 模组搜索直接按关键词、游戏版本和加载器筛选，列�
 | `launcher://community` | `CommunityData` | 社区内容刷新或推荐被修改 |
 | `launcher://avatar` | `AvatarInfo` | 账号切换或皮肤变更 |
 
-## 4. 内核重写指引
+### 本地实例文件范围与恢复
 
-当前 `src-tauri/src/demo.rs` 是内存演示数据，`src-tauri/src/commands/implementation.rs` 里的实现只保证契约可运行；领域入口位于同目录下的分类模块。替换内核时：
+- 克隆生成隔离实例，更新版本 JSON 的 ID 和同名 JAR，并复制启动设置。导出生成 `versions/<版本名>/` 结构的 ZIP，拒绝覆盖已有文件。ZIP 不含共享依赖库、资源索引或独立的父版本，导入环境需要具备相应依赖。
+- 复制范围包括版本 JSON、同名 JAR、模组、配置、资源包、光影、脚本和游戏选项。`saves` 与 `servers` 分别控制世界和 `servers.dat`，默认关闭。分享前请检查模组配置和存档中的个人信息。
+- 卸载需要十分钟内有效的预览计划和原生确认。内核复核实例修订号、版本 JSON 摘要和其他版本的继承或 JAR 依赖。只移动目标版本目录，保留共享游戏目录。手动恢复时关闭启动器，把 `.mcugl-trash/removed-*/<版本名>` 移回同一游戏目录下的 `versions/`，确保目标不存在，再重启启动器。单独存储的启动设置和显示名需要重新配置。
 
-1. 用真实配置、账号与队列替换 `demo::Data`，或改写 `state::Backend` 的持有方式；
+## 4. 内核与演示模式
+
+桌面端由 `state::Backend::open` 创建 `runtime::Data`，加载真实配置、账号和本地实例。任务和游戏会话从空状态开始。配置目录的 `servers.json`、`bookmarks.json` 和 `recommendations.json` 分别保存服务器、内容收藏和本地推荐。社区刷新读取本地快照。内容搜索仅支持 Mod，未接入的分类或加载器返回 `UNSUPPORTED`。
+
+1. 演示数据和模拟命令放在 `src/demo/`，由 Vite 的 `demo` 模式加载。
 2. 按领域逐个替换 `src-tauri/src/commands/*.rs` 中的命令实现，保持命令名、参数名与返回类型不变；
 3. 不需要实现任何事件；前端在写命令返回后会重新调用查询命令；
 4. 长任务使用队列执行，`list_tasks` 返回最新进度；前端全局每 3 秒同步任务、游戏和启动器状态，窗口重新获得焦点时同步；

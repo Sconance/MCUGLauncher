@@ -14,7 +14,10 @@ pub mod generated {
         typify::import_types!(schema = "../schemas/content.schema.json");
     }
     pub mod instances {
-        typify::import_types!(schema = "../schemas/instances.schema.json");
+        typify::import_types!(
+            schema = "../schemas/instances.schema.json",
+            patch = { DataSourceSet = { derives = [Default] } },
+        );
     }
     pub mod operations {
         typify::import_types!(schema = "../schemas/operations.schema.json");
