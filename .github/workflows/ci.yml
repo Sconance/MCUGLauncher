@@ -59,8 +59,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run dto:check
-      # @mcugl/frontpack-sdk 尚未发布包含 get_content_detail / list_vanilla_themes 的版本，
-      # 先保留检查但不阻塞；SDK 发布新版本后删除 continue-on-error。
       - run: npm run sdk:check
-        continue-on-error: true
       - run: npm run frontend:audit
