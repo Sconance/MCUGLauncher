@@ -7,7 +7,7 @@ use crate::{
 };
 
 #[tauri::command]
-pub(crate) fn list_login_sources(
+pub fn list_login_sources(
     backend: State<'_, Backend>,
 ) -> Result<Vec<LoginSourceInfo>, ApiError> {
     commands::list_third_party_sources(backend.config_dir())
@@ -16,7 +16,7 @@ pub(crate) fn list_login_sources(
 }
 
 #[tauri::command]
-pub(crate) fn add_login_source(
+pub fn add_login_source(
     backend: State<'_, Backend>,
     name: String,
     api_url: String,
@@ -46,7 +46,7 @@ pub(crate) fn add_login_source(
 }
 
 #[tauri::command]
-pub(crate) fn update_login_source(
+pub fn update_login_source(
     backend: State<'_, Backend>,
     id: String,
     name: Option<String>,
@@ -65,7 +65,7 @@ pub(crate) fn update_login_source(
 }
 
 #[tauri::command]
-pub(crate) fn remove_login_source(
+pub fn remove_login_source(
     backend: State<'_, Backend>,
     id: String,
 ) -> Result<SavedInfo, ApiError> {

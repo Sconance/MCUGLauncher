@@ -33,7 +33,7 @@ pub(crate) struct ThirdPartySourceInput {
 }
 
 #[tauri::command]
-pub(crate) async fn start_third_party_login(
+pub async fn start_third_party_login(
     app: AppHandle,
     source: ThirdPartySourceInput,
     account: Option<String>,
