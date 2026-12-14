@@ -10,7 +10,9 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::{
+    LiquidGlassRuntimeInfo,
     frontend::{Frontend, FrontendInfo, FrontendState, KERNEL_API_VERSION, KERNEL_PROTOCOL},
+    liquid_glass_runtime_info,
     state::Backend,
 };
 
@@ -128,6 +130,8 @@ pub struct KernelManifest {
     pub limits: Limits,
     /// 当前挂载的第三方前端；官方打包前端时为 null。
     pub frontend: Option<FrontendInfo>,
+    /// 宿主内置的 `liquid-rust` WebGPU 液态玻璃运行时描述。
+    pub liquid_glass: LiquidGlassRuntimeInfo,
 }
 
 #[tauri::command]
@@ -159,6 +163,7 @@ pub fn kernel_manifest(
             plan_ttl_seconds: 600,
         },
         frontend: current_frontend.as_ref().map(Frontend::info),
+        liquid_glass: liquid_glass_runtime_info(),
     }
 }
 

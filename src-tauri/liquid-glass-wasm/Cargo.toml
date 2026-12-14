@@ -1,0 +1,21 @@
+[package]
+name = "mcugl-liquid-glass-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Host-provided liquid-rust WebGPU (WASM) runtime for MCUGLauncher and frontpacks"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+liquid-rust = "0.2.6"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "ImageBitmap"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["webgpu", "wgsl", "std"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

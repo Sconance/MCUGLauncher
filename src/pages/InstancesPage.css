@@ -48,20 +48,158 @@
 .mod-list {
   display: flex;
   flex-direction: column;
-  margin-top: 8px;
+  gap: 2px;
 }
 
 .mod-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid #e3eaf0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease;
 }
 
-.mod-row:last-child {
-  border-bottom: 0;
+.mod-row:hover {
+  background: rgb(20 30 42 / 6%);
+}
+
+.mod-row:active:not(:has(.mod-action-btn:active)) {
+  background: rgb(20 30 42 / 12%);
+}
+
+.mod-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgb(20 30 42 / 10%);
+  color: #6b7280;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, filter 120ms ease;
+}
+
+.mod-icon-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mod-icon-fallback {
+  width: 22px;
+  height: 22px;
+}
+
+.mod-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mod-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--app-ink);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mod-meta {
+  font-size: 12px;
+  color: var(--app-ink-3);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mod-row.is-disabled .mod-icon {
+  opacity: 0.48;
+  filter: grayscale(0.45);
+}
+
+.mod-row.is-disabled .mod-name {
+  color: var(--app-ink-2);
+  text-decoration: line-through;
+}
+
+.mod-row.is-disabled .mod-meta {
+  opacity: 0.85;
+}
+
+.mod-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.mod-row:hover .mod-actions,
+.mod-row:active .mod-actions,
+.mod-row:focus-within .mod-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mod-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-ink-2);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mod-action-btn .svg-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mod-action-btn.is-disable:hover:not(:disabled) {
+  background: var(--app-amber-bg);
+  color: var(--app-amber);
+}
+
+.mod-action-btn.is-enable {
+  color: var(--app-accent-deep);
+}
+
+.mod-action-btn.is-enable:hover:not(:disabled) {
+  background: var(--app-accent-wash);
+  color: var(--app-accent-deep);
+}
+
+.mod-action-btn.is-delete {
+  color: #ff383c;
+}
+
+.mod-action-btn.is-delete:hover:not(:disabled) {
+  background: rgb(255 56 60 / 12%);
+  color: #ff383c;
+}
+
+.mod-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /*

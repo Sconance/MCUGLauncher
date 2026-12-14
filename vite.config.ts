@@ -23,6 +23,11 @@ export default defineConfig(({ mode }) => {
       },
     ],
 
+    // `@mcugl/frontpack-sdk` 为零依赖纯 ESM，排除预构建避免本地同步 dist 后命中旧缓存导致白屏。
+    optimizeDeps: {
+      exclude: ["@mcugl/frontpack-sdk"],
+    },
+
     // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
     //
     // 1. prevent Vite from obscuring rust errors

@@ -34,6 +34,36 @@ const FRONTEND_SWITCHER_LABEL: &str = "frontend-switcher";
 /// 宿主内置弹窗专用自定义协议，与前端包 `dist/` 完全解耦。
 const HOST_SCHEME: &str = "mcugl-host";
 
+/// `liquid-rust` 宿主 WebGPU 运行时信息，注入到 `window.__MCUGL_LIQUID_GLASS__` 与 `kernel_manifest`。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiquidGlassRuntimeInfo {
+    pub engine: &'static str,
+    pub version: &'static str,
+    pub backend: &'static str,
+    pub module_url: String,
+    pub wasm_url: String,
+}
+
+fn host_protocol_origin() -> String {
+    if cfg!(any(windows, target_os = "android")) {
+        format!("http://{HOST_SCHEME}.localhost")
+    } else {
+        format!("{HOST_SCHEME}://localhost")
+    }
+}
+
+pub(crate) fn liquid_glass_runtime_info() -> LiquidGlassRuntimeInfo {
+    let origin = host_protocol_origin();
+    LiquidGlassRuntimeInfo {
+        engine: "liquid-rust",
+        version: "0.2.6",
+        backend: "webgpu",
+        module_url: format!("{origin}/liquid-glass/liquid_glass.js"),
+        wasm_url: format!("{origin}/liquid-glass/liquid_glass_bg.wasm"),
+    }
+}
+
 /// 每次建窗递增，保证「重启前端」时新旧窗口不会撞 label。
 static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -48,9 +78,12 @@ fn build_host_init_script(escape_enabled: bool, escape_shortcut: &str) -> String
     let shortcut_json =
         serde_json::to_string(escape_shortcut).unwrap_or_else(|_| "\"Ctrl+Alt+C\"".to_string());
     let enabled_js = if escape_enabled { "true" } else { "false" };
+    let liquid_glass_json =
+        serde_json::to_string(&liquid_glass_runtime_info()).unwrap_or_else(|_| "null".to_string());
     format!(
         r#"(function(){{
   window.__MCUGL_ESCAPE_SHORTCUT__ = {{ enabled: {enabled_js}, shortcut: {shortcut_json} }};
+  window.__MCUGL_LIQUID_GLASS__ = {liquid_glass_json};
   if (window.__MCUGL_HOST_SHORTCUTS__) return;
   window.__MCUGL_HOST_SHORTCUTS__ = true;
 
@@ -427,40 +460,59 @@ fn create_main_window(
 
 /// 宿主内置弹窗的自定义协议地址。
 fn host_switcher_url() -> Result<tauri::Url, String> {
-    let origin = if cfg!(any(windows, target_os = "android")) {
-        format!("http://{HOST_SCHEME}.localhost")
-    } else {
-        format!("{HOST_SCHEME}://localhost")
-    };
+    let origin = host_protocol_origin();
     tauri::Url::parse(&format!("{origin}/switcher.html"))
         .map_err(|error| format!("构造选择窗口地址失败：{error}"))
 }
 
-/// 响应 `mcugl-host://` 宿主内置页面与资源，避免宿主弹窗代码混入前端包 `dist/`。
+/// 响应 `mcugl-host://` 宿主内置页面与资源，避免宿主弹窗与 GPU 运行时代码混入前端包 `dist/`。
 fn respond_host_protocol(
     request: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
-    let (status, mime, body): (u16, &str, &[u8]) = match request.uri().path() {
+    let path = request.uri().path();
+    let (status, mime, body, cross_origin): (u16, &str, &[u8], bool) = match path {
         "/" | "/switcher.html" => (
             200,
             "text/html; charset=utf-8",
             include_bytes!("frontend_switcher.html"),
+            false,
         ),
         "/official-manifest.json" => (
             200,
             "application/json; charset=utf-8",
             include_bytes!("../../public/frontend.json"),
+            false,
         ),
         "/official-logo.svg" => (
             200,
             "image/svg+xml",
             include_bytes!("../../public/MCUGLogo.svg"),
+            false,
         ),
-        _ => (404, "text/plain; charset=utf-8", b"Not Found"),
+        "/liquid-glass/liquid_glass.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../liquid-glass-runtime/liquid_glass.js"),
+            true,
+        ),
+        "/liquid-glass/liquid_glass_bg.wasm" => (
+            200,
+            "application/wasm",
+            include_bytes!("../liquid-glass-runtime/liquid_glass_bg.wasm"),
+            true,
+        ),
+        _ => (404, "text/plain; charset=utf-8", b"Not Found", false),
     };
-    tauri::http::Response::builder()
+    let mut builder = tauri::http::Response::builder()
         .status(status)
-        .header("Content-Type", mime)
+        .header("Content-Type", mime);
+    if cross_origin {
+        builder = builder
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Cross-Origin-Resource-Policy", "cross-origin")
+            .header("Cache-Control", "public, max-age=31536000, immutable");
+    }
+    builder
         .body(body.to_vec())
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }

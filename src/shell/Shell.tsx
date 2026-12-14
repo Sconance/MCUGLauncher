@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { LiquidGlassRect } from "@mcugl/frontpack-sdk";
 import DiscoverIcon from "../assets/icons/capsule/DiscoverIcon.svg";
 import DiscoverIconActive from "../assets/icons/capsule/DiscoverIconActive.svg";
 import accountIcon from "../assets/icons/capsule/AccountIcon.svg";
@@ -19,6 +20,7 @@ import TopStatus from "./TopStatusButtons";
 import { useLauncher } from "../state/launcher";
 import { useI18n } from "../i18n";
 import { useBackgroundStyle } from "./backgroundStyle";
+import LiquidGlassBackdrop from "./LiquidGlassBackdrop";
 import { NavigationContext } from "./navigation";
 import { resolveActiveWallpaper, useWallpaper } from "./wallpaper";
 
@@ -65,6 +67,7 @@ export default function Shell() {
 
   // 选中背景用一枚独立的滑块，位置与宽度跟随当前按钮
   const navRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   /**
    * 导航层的定位条：只负责把白胶囊放到真实胶囊的位置上。
    * 位置/尺寸由 syncSceneBar() 按真实胶囊的 rect 逐像素写进 --nav-bar-*。
@@ -72,8 +75,21 @@ export default function Shell() {
   const bandRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState({ left: 0, width: 0 });
   const [slide, setSlide] = useState(false);
+  const [navBarRect, setNavBarRect] = useState<LiquidGlassRect | null>(null);
+  const [indicatorRect, setIndicatorRect] = useState<LiquidGlassRect | null>(null);
+  const [panelRect, setPanelRect] = useState<LiquidGlassRect | null>(null);
 
-  /** 白胶囊与真实胶囊逐像素重合：把 nav 的 rect 写进采样条的 CSS 变量。 */
+  const handleLiquidReadyChange = useCallback((ready: boolean) => {
+    document.documentElement.dataset.liquidReady = ready ? "true" : "false";
+  }, []);
+
+  useEffect(() => {
+    if (backgroundStyle !== "liquid") {
+      document.documentElement.dataset.liquidReady = "false";
+    }
+  }, [backgroundStyle]);
+
+  /** 白胶囊与真实胶囊逐像素重合：把 nav 的 rect 写进采样条的 CSS 变量，并同步给液态玻璃层。 */
   const syncSceneBar = useCallback(() => {
     const band = bandRef.current;
     const rect = navRef.current?.getBoundingClientRect();
@@ -82,6 +98,24 @@ export default function Shell() {
     band.style.setProperty("--nav-bar-top", `${Math.round(rect.top)}px`);
     band.style.setProperty("--nav-bar-w", `${Math.round(rect.width)}px`);
     band.style.setProperty("--nav-bar-h", `${Math.round(rect.height)}px`);
+    setNavBarRect({
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+    });
+    const active = navRef.current?.querySelector<HTMLButtonElement>(
+      `button[data-page="${pageRef.current}"]`,
+    );
+    if (active) {
+      const btnRect = active.getBoundingClientRect();
+      setIndicatorRect({
+        x: btnRect.left + 2,
+        y: btnRect.top + 2,
+        width: Math.max(1, btnRect.width - 4),
+        height: Math.max(1, btnRect.height - 4),
+      });
+    }
   }, []);
 
   // 首帧先对齐一次；再等一帧（图标/字体加载完按钮宽度会变一点）
@@ -95,7 +129,40 @@ export default function Shell() {
     const active = navRef.current?.querySelector<HTMLButtonElement>(`button[data-page="${page}"]`);
     if (!active) return;
     setIndicator({ left: active.offsetLeft, width: active.offsetWidth });
+    const btnRect = active.getBoundingClientRect();
+    setIndicatorRect({
+      x: btnRect.left + 2,
+      y: btnRect.top + 2,
+      width: Math.max(1, btnRect.width - 4),
+      height: Math.max(1, btnRect.height - 4),
+    });
   }, [page]);
+
+  // 同步面板页大玻璃容器矩形（主页无面板）
+  const showPanelGlass = shown !== "home" && !(dismissPanel && phase === "out");
+  useLayoutEffect(() => {
+    if (!showPanelGlass || backgroundStyle !== "liquid") {
+      setPanelRect(null);
+      return;
+    }
+    const measurePanel = () => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) return;
+      setPanelRect({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+    measurePanel();
+    const frame = window.requestAnimationFrame(measurePanel);
+    window.addEventListener("resize", measurePanel);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", measurePanel);
+    };
+  }, [showPanelGlass, backgroundStyle]);
 
   // 切语言后文案长度变了：胶囊宽度与选中底都要重新量一次，否则文字会溢出白底
   useLayoutEffect(() => {
@@ -224,9 +291,18 @@ export default function Shell() {
               }
               aria-hidden="true"
             />
+            {backgroundStyle === "liquid" ? (
+              <LiquidGlassBackdrop
+                wallpaper={activeWallpaper}
+                navBarRect={navBarRect}
+                indicatorRect={indicatorRect}
+                panelRect={panelRect}
+                onReadyChange={handleLiquidReadyChange}
+              />
+            ) : null}
             <main className="page-host">
               {error.length > 0 ? <div className="backend-error">{error}</div> : null}
-              <div className={stageClass}>
+              <div className={stageClass} ref={stageRef}>
                 <div className={fadeClass}>{content}</div>
               </div>
             </main>

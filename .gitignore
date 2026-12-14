@@ -48,3 +48,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Figma local metadata
+/.figma/entity_refs.json
+
+# Liquid Glass WASM build output
+src-tauri/liquid-glass-wasm/target/

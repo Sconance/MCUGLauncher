@@ -1,10 +1,12 @@
 import { useRef } from "react";
+import { isLiquidGlassAvailable } from "@mcugl/frontpack-sdk";
 import { resetWindow as resetWindowCommand } from "../../api/commands/settings";
 import { AppSelect } from "../../components/AppInput";
 import { useI18n } from "../../i18n";
 import { setBackgroundStyle, useBackgroundStyle } from "../../shell/backgroundStyle";
 import { setHomeAlignment, useHomeAlignment } from "../../shell/homeAlignment";
 import { useToast } from "../../shell/toast";
+import SettingHint from "./SettingHint";
 import SettingRow from "./SettingRow";
 import SettingsCard from "./SettingsCard";
 import WallpaperSettings from "./WallpaperSettings";
@@ -45,12 +47,20 @@ export default function AppearanceSettings({ active }: AppearanceSettingsProps) 
     <div className="settings-cards">
       <SettingsCard title="个性化">
         <SettingRow
-          title="背景样式"
+          title={
+            <>
+              背景样式
+              {backgroundStyle === "liquid" && !isLiquidGlassAvailable() ? (
+                <SettingHint tip="当前环境未检测到宿主 liquid-rust WebGPU 引擎，已自动回退为磨砂样式。" />
+              ) : null}
+            </>
+          }
           control={
             <div className="segmented" role="radiogroup" aria-label="背景样式">
               {(
                 [
                   ["frosted", "磨砂"],
+                  ["liquid", "液态玻璃"],
                   ["opaque", "不透明"],
                 ] as const
               ).map(([value, label]) => (

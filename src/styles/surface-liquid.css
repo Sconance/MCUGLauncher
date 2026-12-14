@@ -1,0 +1,43 @@
+/*
+ * 液态玻璃（liquid-rust WebGPU）背景样式联动。
+ *
+ * 仅在 <html data-bg-style="liquid" data-liquid-ready="true"> 时隐藏静态磨砂背板，
+ * 将壁纸、顶部悬浮导航胶囊、导航选中态液态透镜与页面大圆角玻璃交由 WebGPU 画布绘制；
+ * 若当前环境不支持 WebGPU 或尚未初始化完成，则自动保持默认磨砂降级。
+ */
+
+.liquid-glass-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+:root[data-bg-style="liquid"][data-liquid-ready="true"] {
+  .shell-bg {
+    opacity: 0;
+  }
+
+  .nav-scene-bar {
+    background-color: transparent;
+    background-image: none;
+    backdrop-filter: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .nav-indicator {
+    opacity: 0;
+  }
+
+  .page-stage.panel::before {
+    background-color: transparent;
+    background-image: none;
+    backdrop-filter: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+}

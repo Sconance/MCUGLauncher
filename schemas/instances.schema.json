@@ -316,6 +316,13 @@
         "size": {
           "type": "integer",
           "description": "size 字段。"
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "icon 字段。"
         }
       },
       "additionalProperties": false,

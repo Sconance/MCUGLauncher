@@ -8,6 +8,7 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/system.css";
 import "./shell/Shell.css";
+import "./styles/surface-liquid.css";
 import "./styles/surface-opaque.css";
 
 initBackgroundStyle();

@@ -451,6 +451,7 @@ fn mod_item(id: &str, name: &str, file: &str, version: &str, enabled: bool, size
         enabled,
         path: format!("mods/{file}"),
         size,
+        icon: None,
     }
 }
 

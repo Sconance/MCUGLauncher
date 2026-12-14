@@ -745,6 +745,10 @@ export interface ModInfo {
    * size 字段。
    */
   size: number;
+  /**
+   * icon 字段。
+   */
+  icon?: string | null;
 }
 /**
  * SavedServerInfo：通过 Tauri 命令在前后端之间传输的数据对象。

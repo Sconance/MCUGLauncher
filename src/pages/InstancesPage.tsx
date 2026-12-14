@@ -16,12 +16,18 @@ import { launchGame } from "../api/commands/launch";
 import { pickSave } from "../api/commands/pathPicker";
 import { openFolder as openFolderCommand } from "../api/commands/settings";
 import { selectInstance as selectInstanceCommand } from "../api/commands/state";
+import banIcon from "../assets/icons/ui/ban.svg";
+import checkIcon from "../assets/icons/ui/check.svg";
+import cubeIcon from "../assets/icons/ui/cube.svg";
+import trashIcon from "../assets/icons/ui/trash.svg";
 import { AppInput, AppSelect } from "../components/AppInput";
+import SvgIcon from "../components/SvgIcon";
 import { LIMITS } from "../constants";
 import { useFadeSwap } from "../shell/fade";
 import { cleanJavaPath } from "../shell/javaDisplayPreference";
 import { useToast } from "../shell/toast";
 import { useLauncher } from "../state/launcher";
+import { getCachedModIcon, resolveModIcon } from "../utils/modIconSearch";
 import type {
   ContentUpdatePreviewInfo,
   ContentUpdatesInfo,
@@ -61,6 +67,11 @@ function formatSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** 仅用于界面展示：去掉禁用模组文件名末尾的 `.disabled` 后缀。 */
+function displayModFile(file: string): string {
+  return file.replace(/\.disabled$/i, "");
+}
+
 interface InstancesPageProps {
   /** 外部控制选中的实例；不传则用页面自己的选择状态（分区页面里这样用） */
   selectedId?: string;
@@ -70,7 +81,7 @@ interface InstancesPageProps {
 
 /** 实例页：内容（模组）、启动设置与维护（克隆/导出/卸载/更新）。 */
 export default function InstancesPage({ selectedId, onSelectInstance }: InstancesPageProps) {
-  const { overview, accounts, instances: instanceCatalog, mods, refreshState } = useLauncher();
+  const { overview, accounts, instances: instanceCatalog, mods, refreshState, refreshSettingsResources } = useLauncher();
   const { notify } = useToast();
   const [internalSelected, setInternalSelected] = useState("");
   const selected = selectedId !== undefined ? selectedId : internalSelected;
@@ -100,6 +111,11 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
   const [cloneServers, setCloneServers] = useState(false);
   const [exportSaves, setExportSaves] = useState(false);
   const [exportServers, setExportServers] = useState(false);
+  const [busyModId, setBusyModId] = useState<string | null>(null);
+  const [optimisticEnabled, setOptimisticEnabled] = useState<Record<string, boolean>>({});
+  const [togglingMods, setTogglingMods] = useState<Record<string, boolean>>({});
+  const [modIcons, setModIcons] = useState<Record<string, string | null>>({});
+  const [failedIconIds, setFailedIconIds] = useState<Record<string, boolean>>({});
 
   const exportPack = async () => {
     try {
@@ -150,6 +166,45 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     void loadOptions(selected);
   }, [selected, loadOptions]);
 
+  // 后端已优先提取 JAR 内嵌图标并按 SHA-1 精确查 Modrinth；仅对仍无图标的模组做前端名称搜索兜底
+  useEffect(() => {
+    if (shownTab !== "content" || !mods?.length) return;
+    let cancelled = false;
+    const immediate: Record<string, string | null> = {};
+    const pending: typeof mods = [];
+    for (const mod of mods) {
+      if (mod.icon) continue;
+      const hit = getCachedModIcon(mod);
+      if (hit !== undefined) {
+        immediate[mod.id] = hit;
+      } else {
+        pending.push(mod);
+      }
+    }
+    if (Object.keys(immediate).length > 0) {
+      setModIcons((previous) => {
+        let changed = false;
+        const next = { ...previous };
+        for (const [id, url] of Object.entries(immediate)) {
+          if (next[id] !== url) {
+            next[id] = url;
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+    }
+    for (const mod of pending) {
+      void resolveModIcon(mod).then((url) => {
+        if (cancelled) return;
+        setModIcons((previous) => (previous[mod.id] === url ? previous : { ...previous, [mod.id]: url }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [shownTab, mods]);
+
   const refresh = async () => {
     await refreshState();
     notify("状态已刷新。");
@@ -174,16 +229,44 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
     notify(`启动请求已接受：${result.sessionId}`);
   };
 
-  const toggleMod = async (modId: string, enabled: boolean) => {
-    const result = await toggleModCommand(selected, modId, enabled);
-    await refreshState();
-    notify(result.message);
+  const toggleMod = async (modId: string, file: string, enabled: boolean) => {
+    const key = displayModFile(file);
+    if (togglingMods[key] || busyModId === modId) return;
+    setTogglingMods((previous) => ({ ...previous, [key]: true }));
+    setOptimisticEnabled((previous) => ({ ...previous, [key]: enabled }));
+    try {
+      const result = await toggleModCommand(selected, modId, enabled);
+      await refreshSettingsResources(result.changed);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "切换模组状态失败。");
+    } finally {
+      setOptimisticEnabled((previous) => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setTogglingMods((previous) => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    }
   };
 
   const deleteMod = async (modId: string, name: string) => {
-    const result = await deleteModCommand(selected, modId);
-    await refreshState();
-    notify(`${result.message} ${name}`);
+    if (busyModId) return;
+    setBusyModId(modId);
+    try {
+      const result = await deleteModCommand(selected, modId);
+      await refreshSettingsResources(result.changed);
+      notify(`${result.message} ${name}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "删除模组失败。");
+    } finally {
+      setBusyModId(null);
+    }
   };
 
   const saveOptions = async () => {
@@ -371,38 +454,69 @@ export default function InstancesPage({ selectedId, onSelectInstance }: Instance
         {shownTab === "content" ? (
           <section className="card instance-card">
             <div className="instance-scroll">
-              <p className="muted">
-                {current
-                  ? `${current.displayName} · ${current.loader} · ${current.minecraft} · ${current.mods} 个模组，${current.updates} 个可更新`
-                  : "请选择实例。"}
-              </p>
               <div className="mod-list">
                 {mods?.length ? (
-                  mods.map((mod) => (
-                    <div className="mod-row" key={mod.id}>
-                      <div className="stack" style={{ gap: 2 }}>
-                        <label className="checkbox">
-                          <input
-                            type="checkbox"
-                            checked={mod.enabled}
-                            onChange={(event) => void toggleMod(mod.id, event.target.checked)}
-                          />
-                          {mod.name}
-                        </label>
-                        <span className="muted">
-                          {mod.file}
-                          {mod.version.length > 0 ? ` · ${mod.version}` : ""} · {formatSize(mod.size)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        onClick={() => void deleteMod(mod.id, mod.name)}
+                  mods.map((mod) => {
+                    const displayFile = displayModFile(mod.file);
+                    const effectiveEnabled =
+                      displayFile in optimisticEnabled ? optimisticEnabled[displayFile] : mod.enabled;
+                    const isBusy = busyModId === mod.id || Boolean(togglingMods[displayFile]);
+                    const iconUrl = mod.icon || modIcons[mod.id] || getCachedModIcon(mod) || null;
+                    const showImage = Boolean(iconUrl && !failedIconIds[displayFile]);
+                    return (
+                      <div
+                        key={displayFile}
+                        className={`mod-row${!effectiveEnabled ? " is-disabled" : ""}`}
                       >
-                        删除
-                      </button>
-                    </div>
-                  ))
+                        <div className="mod-icon" aria-hidden="true">
+                          {showImage && iconUrl ? (
+                            <img
+                              className="mod-icon-img"
+                              src={iconUrl}
+                              alt=""
+                              loading="lazy"
+                              onError={() =>
+                                setFailedIconIds((previous) =>
+                                  previous[displayFile] ? previous : { ...previous, [displayFile]: true },
+                                )
+                              }
+                            />
+                          ) : (
+                            <SvgIcon src={cubeIcon} className="mod-icon-fallback" />
+                          )}
+                        </div>
+                        <div className="mod-info">
+                          <span className="mod-name">{mod.name}</span>
+                          <span className="mod-meta">
+                            {displayFile}
+                            {mod.version.length > 0 ? ` · ${mod.version}` : ""} · {formatSize(mod.size)}
+                          </span>
+                        </div>
+                        <div className="mod-actions">
+                          <button
+                            type="button"
+                            className={`mod-action-btn${effectiveEnabled ? " is-disable" : " is-enable"}`}
+                            data-tip={effectiveEnabled ? "禁用模组" : "启用模组"}
+                            aria-label={effectiveEnabled ? "禁用模组" : "启用模组"}
+                            disabled={isBusy}
+                            onClick={() => void toggleMod(mod.id, mod.file, !effectiveEnabled)}
+                          >
+                            <SvgIcon src={effectiveEnabled ? banIcon : checkIcon} />
+                          </button>
+                          <button
+                            type="button"
+                            className="mod-action-btn is-delete"
+                            data-tip="删除模组"
+                            aria-label="删除模组"
+                            disabled={isBusy}
+                            onClick={() => void deleteMod(mod.id, mod.name)}
+                          >
+                            <SvgIcon src={trashIcon} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
                 ) : (
                   <p className="muted">当前实例没有可管理的模组。</p>
                 )}
