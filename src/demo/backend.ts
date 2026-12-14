@@ -3,10 +3,12 @@ import type {
   JavaInfo,
   LoaderListInfo,
   LoginSessionInfo,
+  LoginSourceInfo,
   ResourceSnapshot,
   ResourceVersionsInfo,
   SavedInfo,
   ServerPingInfo,
+  SourcePresetInput,
   SystemInfo,
   TaskInfo,
   VanillaVersionInfo,
@@ -34,6 +36,62 @@ export class DemoApiError extends Error {
 }
 
 const state: DemoState = createDemoState();
+const externalSessions = new Map<string, LoginSessionInfo>();
+const loginSources = new Map<string, LoginSourceInfo>();
+
+function loginSourceName(value: string): string {
+  const name = value.trim();
+  if (!name) throw new DemoApiError("登录来源名称不能为空。", "VALIDATION_ERROR");
+  return name;
+}
+
+function loginSourceUrl(value: string): string {
+  const url = URL.parse(value.trim());
+  if (!url || !["http:", "https:"].includes(url.protocol) ||
+      url.username || url.password || url.href.includes("?") || url.href.includes("#")) {
+    throw new DemoApiError("登录来源地址无效。", "VALIDATION_ERROR");
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+function loginSourcePreset(value: unknown): SourcePresetInput {
+  if (value == null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new DemoApiError("登录来源预设无效。", "VALIDATION_ERROR");
+  }
+  const preset: SourcePresetInput = {};
+  for (const [key, field] of Object.entries(value)) {
+    if (key !== "clientId" && key !== "scope" && key !== "deviceCodePath" && key !== "tokenPath") {
+      throw new DemoApiError("登录来源预设字段无效。", "VALIDATION_ERROR");
+    }
+    if (field == null) continue;
+    if (typeof field !== "string") {
+      throw new DemoApiError("登录来源预设字段无效。", "VALIDATION_ERROR");
+    }
+    if (key === "clientId" && !field.trim()) {
+      throw new DemoApiError("登录来源客户端 ID 不能为空。", "VALIDATION_ERROR");
+    }
+    if (key === "deviceCodePath" || key === "tokenPath") {
+      const path = field.replace(/^\//, "");
+      if (!/^[A-Za-z0-9/._~-]+$/.test(path) ||
+          path.split("/").some((part) => !part || part === "." || part === "..")) {
+        throw new DemoApiError("登录来源预设路径无效。", "VALIDATION_ERROR");
+      }
+    }
+    preset[key] = key === "clientId" ? field.trim() : field;
+  }
+  return preset;
+}
+
+function finishExternalDemoLogin(authSessionId: string, player: string): LoginSessionInfo {
+  const accountId = 'external-demo:' + player;
+  if (!state.accounts.some((account) => account.id === accountId)) {
+    state.accounts.push({ id: accountId, kind: "external", player, status: "ready" });
+  }
+  const session = { state: "succeeded", authSessionId, accountId } as const;
+  externalSessions.set(authSessionId, session);
+  return session;
+}
 
 const latency = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -327,6 +385,51 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
       return server as T;
     }
 
+    case "list_login_sources":
+      return Array.from(loginSources.values()) as T;
+    case "add_login_source": {
+      const authType = text(args, "authType");
+      if (authType !== "yggdrasil" && authType !== "oauth") {
+        throw new DemoApiError("登录来源认证类型无效。", "VALIDATION_ERROR");
+      }
+      const name = loginSourceName(text(args, "name"));
+      const apiUrl = loginSourceUrl(text(args, "apiUrl"));
+      const preset = loginSourcePreset(args?.preset);
+      const source: LoginSourceInfo = { id: nextId("login-source"), name, apiUrl, authType, ...preset };
+      loginSources.set(source.id, source);
+      return source as T;
+    }
+    case "update_login_source": {
+      const current = loginSources.get(text(args, "id"));
+      if (!current) throw new DemoApiError("登录来源不存在。", "NOT_FOUND");
+      const { id, name, apiUrl, authType, ...currentPreset } = current;
+      const source = {
+        id,
+        name: args?.name == null ? name : loginSourceName(text(args, "name")),
+        apiUrl: args?.apiUrl == null ? apiUrl : loginSourceUrl(text(args, "apiUrl")),
+        authType,
+        ...(args?.preset == null ? currentPreset : loginSourcePreset(args.preset)),
+      };
+      loginSources.set(id, source);
+      return source as T;
+    }
+    case "remove_login_source": {
+      const id = text(args, "id");
+      if (!loginSources.delete(id)) throw new DemoApiError("登录来源不存在。", "NOT_FOUND");
+      return saved("登录来源已移除。", [], [id]) as T;
+    }
+    case "start_third_party_login": {
+      const authSessionId = nextId("external-auth");
+      const source = args?.source as { authType?: string } | undefined;
+      const session: LoginSessionInfo = source?.authType === "oauth"
+        ? { state: "awaitingAuthorization", authSessionId, authorizationUrl: "https://example.com/", userCode: "DEMO-CODE" }
+        : { state: "awaitingProfile", authSessionId, profiles: [
+            { id: "demo-steve", name: "Steve_CN" },
+            { id: "demo-alex", name: "Alex_Demo" },
+          ] };
+      externalSessions.set(authSessionId, session);
+      return session as T;
+    }
     case "start_login":
       return {
         state: "awaitingProfile",
@@ -337,14 +440,31 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
         ],
       } as LoginSessionInfo as T;
     case "get_login_session":
-    case "select_login_profile":
-      return {
+    case "select_login_profile": {
+      const authSessionId = text(args, "authSessionId");
+      const session = externalSessions.get(authSessionId);
+      if (session?.state === "awaitingAuthorization") {
+        return finishExternalDemoLogin(authSessionId, "OAuth_Demo") as T;
+      }
+      if (session?.state === "awaitingProfile" && command === "select_login_profile") {
+        const profiles = session.profiles as { id: string; name: string }[];
+        const profile = profiles.find((item) => item.id === text(args, "profileId"));
+        if (profile) return finishExternalDemoLogin(authSessionId, profile.name) as T;
+      }
+      return (session ?? {
         state: "succeeded",
-        authSessionId: text(args, "authSessionId") || "auth-demo",
+        authSessionId: authSessionId || "auth-demo",
         accountId: state.accounts[0]?.id ?? "account-demo",
-      } as LoginSessionInfo as T;
-    case "cancel_login":
-      return { state: "cancelled", authSessionId: text(args, "authSessionId") || "auth-demo" } as LoginSessionInfo as T;
+      }) as T;
+    }
+    case "cancel_login": {
+      const authSessionId = text(args, "authSessionId") || "auth-demo";
+      const existing = externalSessions.get(authSessionId);
+      if (existing?.state === "succeeded") return existing as T;
+      const session: LoginSessionInfo = { state: "cancelled", authSessionId };
+      if (existing) externalSessions.set(authSessionId, session);
+      return session as T;
+    }
 
     case "scan_java": {
       const java: JavaInfo[] = [

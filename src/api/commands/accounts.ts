@@ -1,7 +1,9 @@
+import type { CommandArgs, ThirdPartySourceInput } from "@mcugl/frontpack-sdk";
 import { call } from "../invoke";
 import type {
   AvatarInfo,
   LoginSessionInfo,
+  LoginSourceInfo,
   SavedInfo,
 } from "../../types/launcher";
 
@@ -22,6 +24,21 @@ export const startLogin = (provider: "microsoft" | "mua", account?: string, pass
   call<LoginSessionInfo>("start_login", { provider, account, password });
 
 /** 查询登录会话的当前阶段。 */
+export const startThirdPartyLogin = (source: ThirdPartySourceInput, account?: string, password?: string) =>
+  call<LoginSessionInfo>("start_third_party_login", { source, account, password });
+
+export const listLoginSources = () =>
+  call<LoginSourceInfo[]>("list_login_sources");
+
+export const addLoginSource = (args: CommandArgs<"add_login_source">) =>
+  call<LoginSourceInfo>("add_login_source", args);
+
+export const updateLoginSource = (args: CommandArgs<"update_login_source">) =>
+  call<LoginSourceInfo>("update_login_source", args);
+
+export const removeLoginSource = (id: string) =>
+  call<SavedInfo>("remove_login_source", { id });
+
 export const getLoginSession = (authSessionId: string) =>
   call<LoginSessionInfo>("get_login_session", { authSessionId });
 

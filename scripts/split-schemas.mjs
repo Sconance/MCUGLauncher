@@ -19,7 +19,7 @@ const source = JSON.parse(await readFile(sourcePath, "utf8"));
 const groups = {
   common: ["ApiError", "ResourceKeyInfo", "SavedInfo", "ResourceSnapshot"],
   instances: ["LauncherOverview", "InstanceInfo", "InstanceCatalogInfo", "ModInfo", "SavedServerInfo", "FavoriteInfo", "DataSourceSet", "SettingsInfo"],
-  accounts: ["AccountInfo", "MuaProfileInfo", "LoginSessionInfo", "AvatarInfo"],
+  accounts: ["AccountInfo", "MuaProfileInfo", "LoginSessionInfo", "AvatarInfo", "LoginSourceAuthType", "SourcePresetInput", "LoginSourceInfo"],
   tasks: ["TaskInfo", "GameSessionInfo", "LaunchAcceptedInfo"],
   content: ["CommunityData", "ContentItem", "ContentSearchResult", "ResourceVersionInfo", "ResourceVersionsInfo", "VanillaVersionInfo", "LoaderListInfo", "LaunchSettings", "LaunchOptionsInfo"],
   operations: ["UninstallPreviewInfo"],

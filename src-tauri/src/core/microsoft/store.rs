@@ -8,11 +8,12 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::Error;
 use crate::model::AccountInfo;
 
-use crate::core::game_launch::offline_profile;
+use crate::core::{external_auth::normalized_public_root, game_launch::offline_profile};
 
 const FILE_NAME: &str = "accounts.json";
 const LEGACY_FILE_NAME: &str = "microsoft-accounts.json";
@@ -25,6 +26,10 @@ pub(crate) struct AccountRecord {
     pub kind: String,
     pub player: String,
     pub uuid: String,
+    #[serde(default, rename = "sourceId", skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, rename = "apiUrl", skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
 }
 
 impl AccountRecord {
@@ -35,6 +40,8 @@ impl AccountRecord {
             kind: "offline".into(),
             player: profile.name,
             uuid: profile.uuid,
+            source_id: None,
+            api_url: None,
         })
     }
 
@@ -51,6 +58,36 @@ impl AccountRecord {
             kind: "microsoft".into(),
             player,
             uuid,
+            source_id: None,
+            api_url: None,
+        })
+    }
+
+    pub fn external(
+        source_id: &str,
+        uuid: &str,
+        player: &str,
+        api_url: Option<&str>,
+    ) -> Result<Self, Error> {
+        if source_id.len() != 64
+            || !source_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || player.trim().is_empty()
+        {
+            return Err(Error::invalid_response("external profile"));
+        }
+        let uuid = uuid::Uuid::parse_str(uuid)
+            .map_err(|_| Error::invalid_response("external profile"))?
+            .simple()
+            .to_string();
+        Ok(Self {
+            id: format!("external:{source_id}:{uuid}"),
+            kind: "external".into(),
+            player: player.into(),
+            uuid,
+            source_id: Some(source_id.into()),
+            api_url: api_url.map(str::to_owned),
         })
     }
 
@@ -62,6 +99,15 @@ impl AccountRecord {
             status: "ready".into(),
         }
     }
+}
+
+pub(crate) fn source_id(api_url: &str) -> String {
+    // Callers validate the public URL separately before using its source ID.
+    let normalized = normalized_public_root(api_url);
+    format!(
+        "{:x}",
+        Sha256::digest(normalized.as_deref().unwrap_or(api_url))
+    )
 }
 
 pub(crate) fn uuid(account: &AccountInfo) -> Result<&str, Error> {
@@ -107,6 +153,14 @@ fn read_accounts(path: std::path::PathBuf) -> io::Result<Option<Vec<AccountRecor
                 let expected = if record.kind == "offline" {
                     AccountRecord::offline(&record.player)
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                } else if record.kind == "external" {
+                    AccountRecord::external(
+                        record.source_id.as_deref().unwrap_or_default(),
+                        &record.uuid,
+                        &record.player,
+                        record.api_url.as_deref(),
+                    )
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.message))?
                 } else {
                     AccountRecord::new(record.uuid.clone(), record.player.clone()).map_err(
                         |error| io::Error::new(io::ErrorKind::InvalidData, error.message),
@@ -215,8 +269,6 @@ impl CredentialStore {
     }
 
     fn entry(&self, id: &str, kind: &str) -> Result<keyring::Entry, Error> {
-        use sha2::{Digest, Sha256};
-
         let directory = Sha256::digest(self.directory.as_os_str().as_encoded_bytes());
         keyring::Entry::new(SERVICE, &format!("{directory:x}:{id}:{kind}"))
             .map_err(|_| keyring_error())
@@ -228,6 +280,10 @@ impl CredentialStore {
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(keyring_error()),
         }
+    }
+
+    pub(crate) fn read_external(&self, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.read(id, "external")
     }
 
     pub(super) fn read_minecraft(&self, id: &str) -> Result<Option<MinecraftToken>, Error> {
@@ -275,6 +331,29 @@ impl CredentialStore {
                         Error::storage("账号列表保存失败，且无法恢复微软凭据，请重新登录。")
                     })?;
             }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn update_external(
+        &self,
+        id: &str,
+        secret: Option<&[u8]>,
+        commit: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let entry = self.entry(id, "external")?;
+        let previous = self.read_external(id)?;
+        let write = |value: Option<&[u8]>| match value {
+            Some(secret) => entry.set_secret(secret).map_err(|_| keyring_error()),
+            None => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(keyring_error()),
+            },
+        };
+        write(secret)?;
+        if let Err(error) = commit() {
+            write(previous.as_deref())?;
             return Err(error);
         }
         Ok(())

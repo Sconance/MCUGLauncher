@@ -2,6 +2,7 @@
 
 pub mod avatar;
 pub mod data_source_probe;
+pub(crate) mod external_auth;
 pub mod file_download;
 pub(crate) mod forge;
 pub mod game_launch;

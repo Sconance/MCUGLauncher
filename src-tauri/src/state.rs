@@ -8,7 +8,7 @@ use std::{
 use crate::{
     commands::{mod_download::ModDownloadState, modrinth_pack::PackPlan},
     core::microsoft::{
-        self, Session,
+        self,
         store::{self, AccountRecord, AccountsWrite, CredentialStore},
     },
     core::{avatar::AvatarCache, java_runtime::JavaCache, mod_sources::mcmod::CatalogCache},
@@ -27,7 +27,7 @@ pub struct Backend {
     pub(crate) mod_downloads: Mutex<ModDownloadState>,
     pub(crate) mod_catalog: tauri::async_runtime::Mutex<CatalogCache>,
     pub(crate) pack_plans: Mutex<HashMap<String, PackPlan>>,
-    pub(crate) login_sessions: Mutex<HashMap<String, Arc<Session>>>,
+    pub(crate) login_sessions: Mutex<HashMap<String, crate::commands::accounts::LoginSession>>,
     pub(crate) credentials: CredentialStore,
     config_dir: PathBuf,
 }
@@ -347,7 +347,51 @@ impl Backend {
         Ok(id)
     }
 
-    fn account_records(&self) -> Result<Vec<AccountRecord>, ApiError> {
+    pub(crate) fn save_external_account(
+        &self,
+        record: AccountRecord,
+        tokens: &crate::core::external_auth::Tokens,
+    ) -> Result<String, ApiError> {
+        let secret = serde_json::to_vec(tokens)
+            .map_err(|_| ApiError::from(&microsoft::Error::storage("无法编码外置登录凭据。")))?;
+        let id = record.id.clone();
+        self.credentials.with_account(&id, || {
+            self.persist_external_account(record, |staged| {
+                self.credentials
+                    .update_external(&id, Some(&secret), || staged.commit(&self.config_dir))
+            })
+        })?;
+        Ok(id)
+    }
+
+    pub(crate) fn persist_external_account(
+        &self,
+        record: AccountRecord,
+        commit: impl FnOnce(AccountsWrite) -> Result<(), microsoft::Error>,
+    ) -> Result<(), ApiError> {
+        let mut data = self.data.lock().unwrap();
+        let mut records = self.account_records()?;
+        records.retain(|existing| existing.id != record.id);
+        let info = record.info();
+        records.push(record);
+        let staged = AccountsWrite::stage(&self.config_dir, &records)
+            .map_err(|error| ApiError::from(&error))?;
+        commit(staged).map_err(|error| ApiError::from(&error))?;
+        if let Some(account) = data
+            .state
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == info.id)
+        {
+            *account = info;
+        } else {
+            data.state.accounts.push(info);
+        }
+        data.touch(StateResource::Accounts);
+        Ok(())
+    }
+
+    pub(crate) fn account_records(&self) -> Result<Vec<AccountRecord>, ApiError> {
         store::load_accounts(&self.config_dir)
             .map_err(|_| (&microsoft::Error::storage("无法读取账号列表。")).into())
     }
@@ -398,7 +442,8 @@ impl Backend {
             })?;
         let microsoft = account.kind == "microsoft";
         let offline = account.kind == "offline";
-        let persisted = microsoft || offline;
+        let external = account.kind == "external";
+        let persisted = microsoft || offline || external;
         let is_active = data.state.active_account_id.as_deref() == Some(account_id);
         if persisted {
             let mut records = self.account_records()?;
@@ -408,6 +453,8 @@ impl Backend {
             let commit = || staged.commit(&self.config_dir);
             if microsoft {
                 self.credentials.forget(account_id, commit)
+            } else if external {
+                self.credentials.update_external(account_id, None, commit)
             } else {
                 commit()
             }
@@ -813,6 +860,8 @@ mod tests {
             kind: "microsoft".into(),
             player: "Player".into(),
             uuid,
+            source_id: None,
+            api_url: None,
         };
         fs::remove_file(directory.join("accounts.json")).unwrap();
         let legacy = directory.join("microsoft-accounts.json");
