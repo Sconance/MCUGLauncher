@@ -26,12 +26,12 @@ use crate::{
         microsoft,
         microsoft::store::AccountRecord,
     },
-    demo::StateResource,
     launch_options,
     model::{
         AccountInfo, ApiError, GameSessionInfo, JavaInfo, LaunchAcceptedInfo, LaunchSettings,
         ResourceKeyInfo, SavedInfo, TaskInfo,
     },
+    runtime::StateResource,
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResource, TaskInfoError, TaskResultInfo,
     },
@@ -146,6 +146,7 @@ fn start_launch(
     account_id: String,
     server: Option<&str>,
 ) -> Result<LaunchAcceptedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let instance = data
         .state

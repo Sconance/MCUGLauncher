@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     core::{modrinth_pack::Archive, vanilla_download::safe_component},
-    demo::StateResource,
     local_instances,
     model::{ApiError, PackPreviewInfo, SavedInfo, TaskInfo},
+    runtime::StateResource,
     schema_dto::generated::tasks::ResourceKeyInfo as TaskResourceKey,
     state::Backend,
 };
@@ -136,6 +136,7 @@ pub fn confirm_pack(
     name: String,
     directory: String,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if !safe_component(&name) {
         return Err(ApiError::validation(
             "无法导入整合包。",

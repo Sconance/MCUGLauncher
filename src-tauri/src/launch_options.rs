@@ -16,6 +16,8 @@ const FILE_NAME: &str = "launch-options.json";
 
 #[derive(Default, Deserialize, Serialize)]
 struct Store {
+    #[serde(default)]
+    names: BTreeMap<String, String>,
     instances: BTreeMap<String, LaunchSettings>,
 }
 
@@ -62,16 +64,25 @@ pub(crate) fn resolve(
     )
 }
 
-/// The caller serializes updates to the shared store. None clears the override.
+pub(crate) fn names(config_dir: &Path) -> BTreeMap<String, String> {
+    Store::load(config_dir).unwrap_or_default().names
+}
+
+/// 保存显示名与启动覆盖。继承全局设置时仍保留显示名。
 pub(crate) fn save(
     config_dir: &Path,
     instance_id: String,
     settings: Option<LaunchSettings>,
+    display_name: Option<&str>,
 ) -> io::Result<()> {
     let mut store = Store::load(config_dir)?;
+    let removed = store.names.remove(&instance_id).is_some();
+    if let Some(name) = display_name {
+        store.names.insert(instance_id.clone(), name.to_owned());
+    }
     if let Some(settings) = settings {
         store.instances.insert(instance_id, settings);
-    } else if store.instances.remove(&instance_id).is_none() {
+    } else if store.instances.remove(&instance_id).is_none() && !removed && display_name.is_none() {
         return Ok(());
     }
 
@@ -116,15 +127,18 @@ mod tests {
         let (mut settings, _) = resolve(dir.path(), "first", &global);
         settings.jvm_arguments = "-ea".into();
         settings.server = "example.org".into();
-        save(dir.path(), "first".into(), Some(settings.clone())).unwrap();
+        save(dir.path(), "first".into(), Some(settings.clone()), None).unwrap();
         settings.jvm_arguments = "-Xms512M".into();
-        save(dir.path(), "second".into(), Some(settings)).unwrap();
+        save(dir.path(), "second".into(), Some(settings), None).unwrap();
         let (saved, inherited) = resolve(dir.path(), "first", &global);
         assert!(!inherited);
         assert_eq!(saved.jvm_arguments, "-ea");
         assert_eq!(saved.server, "example.org");
 
-        save(dir.path(), "first".into(), None).unwrap();
+        save(dir.path(), "first".into(), None, Some("本地世界")).unwrap();
+        assert_eq!(names(dir.path())["first"], "本地世界");
+        save(dir.path(), "first".into(), None, None).unwrap();
+        assert!(!names(dir.path()).contains_key("first"));
         assert!(resolve(dir.path(), "first", &global).1);
         assert_eq!(
             resolve(dir.path(), "second", &global).0.jvm_arguments,
@@ -140,7 +154,7 @@ mod tests {
         let (settings, inherited) = resolve(dir.path(), "instance", &global);
         assert!(inherited);
         assert_eq!(settings.ram_mb, i64::from(global.ram));
-        save(dir.path(), "instance".into(), Some(settings)).unwrap();
+        save(dir.path(), "instance".into(), Some(settings), None).unwrap();
         assert!(!resolve(dir.path(), "instance", &global).1);
     }
 
@@ -149,7 +163,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join(FILE_NAME);
         let (settings, _) = resolve(dir.path(), "instance", &LauncherConfig::default());
-        save(dir.path(), "instance".into(), Some(settings)).unwrap();
+        save(dir.path(), "instance".into(), Some(settings), None).unwrap();
         let previous = fs::read(&path).unwrap();
         let result = replace_file(&path, |file| {
             file.write_all(b"incomplete replacement")?;

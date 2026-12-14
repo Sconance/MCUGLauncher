@@ -21,12 +21,12 @@ use crate::{
         vanilla_download::{download_vanilla_as, safe_component},
         wiki_themes::load_or_refresh_themes,
     },
-    demo::StateResource,
     local_instances,
     model::{
         ApiError, LoaderListInfo, ResourceKeyInfo, SavedInfo, TaskInfo, TaskProgressInfo,
         VanillaVersionInfo,
     },
+    runtime::StateResource,
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResourceKey, TaskInfoError, TaskResultInfo,
     },
@@ -104,7 +104,7 @@ pub async fn list_loaders(
     loader: String,
 ) -> Result<LoaderListInfo, ApiError> {
     let Some(kind) = Loader::parse(&loader) else {
-        return Ok(list_demo_loaders(minecraft_version, loader));
+        return Err(ApiError::unsupported("list_loaders"));
     };
     if !safe_component(&minecraft_version) {
         return Err(ApiError::validation(
@@ -260,6 +260,7 @@ fn submit_install(
     backend: State<'_, Backend>,
     request: VersionInstall,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let version_id = request.profile();
     let (kind, title) = match &request {
         VersionInstall::Vanilla {
@@ -603,7 +604,7 @@ fn run_install(
 }
 
 pub(super) fn finish_install(
-    data: &mut crate::demo::Data,
+    data: &mut crate::runtime::Data,
     task_id: &str,
     instance_id: String,
     result: Result<(), ApiError>,
@@ -634,16 +635,14 @@ pub(super) fn finish_install(
     data.touch(StateResource::Tasks);
 }
 
-/// 返回尚未接入在线来源的加载器示例版本。
-fn list_demo_loaders(minecraft_version: String, loader: String) -> LoaderListInfo {
-    let versions = match loader.to_lowercase().as_str() {
-        "quilt" => vec!["0.24.0", "0.23.2", "0.23.1"],
-        "forge" => vec!["47.2.0", "47.1.3", "47.0.19"],
-        _ => vec!["0.16.9", "0.16.8", "0.16.5", "0.15.11"],
-    };
-    LoaderListInfo {
-        minecraft_version,
-        loader,
-        versions: versions.into_iter().map(String::from).collect(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_loader_does_not_return_sample_versions() {
+        let error = tauri::async_runtime::block_on(list_loaders("1.21".into(), "unknown".into()))
+            .unwrap_err();
+        assert_eq!(error.code, "UNSUPPORTED");
     }
 }

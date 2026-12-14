@@ -11,8 +11,8 @@ use crate::{
     core::external_auth::session::ExternalSession,
     core::microsoft::{self, Session},
     core::skin_export,
-    demo::StateResource,
     model::{ApiError, AvatarInfo, LoginSessionInfo, ResourceKeyInfo, SavedInfo},
+    runtime::StateResource,
     state::Backend,
 };
 

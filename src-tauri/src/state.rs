@@ -12,15 +12,16 @@ use crate::{
         store::{self, AccountRecord, AccountsWrite, CredentialStore},
     },
     core::{avatar::AvatarCache, java_runtime::JavaCache, mod_sources::mcmod::CatalogCache},
-    demo::{Data, StateResource},
     launcher_config::LauncherConfig,
     local_instances,
     model::{ApiError, AvatarInfo},
+    runtime::{Data, StateResource},
 };
 
 /// 后端运行时状态和启动器设置的保存位置。
 pub struct Backend {
     pub data: Mutex<Data>,
+    maintenance: Mutex<()>,
     pub(crate) avatar_cache: AvatarCache,
     pub(crate) java_cache: Arc<JavaCache>,
     pub(crate) mod_downloads: Mutex<ModDownloadState>,
@@ -31,15 +32,58 @@ pub struct Backend {
     config_dir: PathBuf,
 }
 
+fn load_list<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> io::Result<Vec<T>> {
+    match std::fs::File::open(dir.join(name)) {
+        Ok(file) => serde_json::from_reader(file)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {e}"))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 impl Backend {
+    // 先取得维护锁，再取 data。大文件复制期间仍允许前端查询状态。
+    pub(crate) fn begin_file_change(&self) -> Result<std::sync::MutexGuard<'_, ()>, ApiError> {
+        self.maintenance.try_lock().map_err(|_| ApiError {
+            code: "BUSY".into(),
+            message: "正在维护本地文件，请稍后重试。".into(),
+            retryable: true,
+            field_errors: Default::default(),
+        })
+    }
+
+    pub(crate) fn save_list<T: serde::Serialize>(
+        &self,
+        name: &str,
+        items: &[T],
+    ) -> Result<(), ApiError> {
+        let write = || -> io::Result<()> {
+            let mut tmp = tempfile::NamedTempFile::new_in(&self.config_dir)?;
+            serde_json::to_writer_pretty(&mut tmp, items)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(self.config_dir.join(name))
+                .map_err(|e| e.error)?;
+            Ok(())
+        };
+        write().map_err(|e| ApiError {
+            code: "IO_ERROR".into(),
+            message: format!("无法保存 {name}：{e}"),
+            retryable: true,
+            field_errors: Default::default(),
+        })
+    }
+
     pub(crate) fn open(
         config_dir: PathBuf,
         default_game_root: impl FnOnce() -> io::Result<PathBuf>,
     ) -> io::Result<Self> {
         let mut config = LauncherConfig::load_or_create(&config_dir, default_game_root)?;
-        let mut data = Data::demo();
-        data.tasks.clear();
-        data.games.clear();
+        let mut data = Data::new();
+        data.names = crate::launch_options::names(&config_dir);
+        data.log("启动器初始化，正在读取本地配置。");
+        data.state.servers = load_list(&config_dir, "servers.json")?;
+        data.state.favorites = load_list(&config_dir, "bookmarks.json")?;
+        data.community.recommendations = load_list(&config_dir, "recommendations.json")?;
         let (accounts, created_default_id) = store::initialize_accounts(&config_dir)?;
         data.state.accounts = accounts.iter().map(AccountRecord::info).collect();
         let catalog = local_instances::scan(Path::new(config.root())).unwrap_or_else(|error| {
@@ -72,8 +116,6 @@ impl Backend {
         }
         data.state.active_account_id = config.active_account_id.clone();
         data.state.config = config;
-        // `Data::demo()` 里的 has_* 是演示值；真实启动必须按配置文件重算，
-        // 否则全新安装（一个密钥都没有）也会报告"已设置"。
         data.state.has_community_key = data
             .state
             .config
@@ -89,6 +131,7 @@ impl Backend {
         data.replace_instance_catalog(catalog);
         Ok(Self {
             data: Mutex::new(data),
+            maintenance: Mutex::new(()),
             avatar_cache: AvatarCache::default(),
             java_cache: Arc::new(JavaCache::default()),
             mod_downloads: Mutex::default(),
@@ -520,12 +563,56 @@ mod tests {
     }
 
     #[test]
-    fn desktop_starts_with_an_empty_task_queue() {
+    fn local_lists_survive_restart_and_corruption_is_preserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("config");
+        let open = || Backend::open(dir.clone(), || Ok(temp.path().join("game")));
+        let backend = open().unwrap();
+        backend
+            .save_list(
+                "servers.json",
+                &[crate::model::SavedServerInfo {
+                    id: "s".into(),
+                    name: "Local".into(),
+                    address: "localhost".into(),
+                    instance_id: None,
+                }],
+            )
+            .unwrap();
+        backend
+            .save_list(
+                "bookmarks.json",
+                &[crate::model::FavoriteInfo {
+                    id: "b".into(),
+                    kind: "mod".into(),
+                    name: "Local".into(),
+                    description: String::new(),
+                }],
+            )
+            .unwrap();
+        let restored = open().unwrap();
+        let data = restored.data.lock().unwrap();
+        assert_eq!(data.state.servers[0].id, "s");
+        assert_eq!(data.state.favorites[0].id, "b");
+        let file = dir.join("servers.json");
+        std::fs::write(&file, "{").unwrap();
+        assert!(open().is_err());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "{");
+    }
+
+    #[test]
+    fn desktop_starts_without_sample_resources() {
         let temp = tempfile::tempdir().unwrap();
         let config_dir = temp.path().join("app-data");
         let root = temp.path().join(".minecraft");
         let backend = Backend::open(config_dir, || Ok(root)).unwrap();
-        assert!(backend.data.lock().unwrap().tasks.is_empty());
+        let data = backend.data.lock().unwrap();
+        assert!(data.tasks.is_empty() && data.games.is_empty());
+        assert!(data.state.servers.is_empty() && data.state.favorites.is_empty());
+        assert!(data.community.announcements.is_empty());
+        assert!(data.community.recommendations.is_empty());
+        assert!(data.community.quotes.is_empty());
+        assert!(data.state.default_data_sources.servers.is_empty());
     }
 
     #[test]

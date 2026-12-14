@@ -18,12 +18,12 @@ use crate::{
 
 /// 返回只包含全局选择的概览资源。
 #[tauri::command]
-pub fn get_overview(backend: State<'_, Backend>) -> ResourceSnapshot {
+pub fn get_overview(app: AppHandle, backend: State<'_, Backend>) -> ResourceSnapshot {
     let data = backend.data.lock().unwrap();
     data.resource_snapshot(
         data.revisions.overview,
         LauncherOverview {
-            app_version: data.state.app_version.clone(),
+            app_version: app.package_info().version.to_string(),
             selected_instance_id: data.state.selected_instance_id.clone(),
             active_account_id: data.state.active_account_id.clone(),
         },
@@ -117,6 +117,11 @@ pub fn list_all_instances(backend: State<'_, Backend>) -> Result<InstanceCatalog
             }
         })
         .collect();
+    backend
+        .data
+        .lock()
+        .unwrap()
+        .apply_names(&mut combined.items);
     Ok(combined)
 }
 
@@ -139,6 +144,7 @@ pub fn select_instance(
     backend: State<'_, Backend>,
     instance_id: String,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     backend.select_instance(&mut backend.data.lock().unwrap(), &instance_id)?;
     Ok(SavedInfo::changed(
         "当前实例已切换。",

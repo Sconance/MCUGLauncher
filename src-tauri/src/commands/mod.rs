@@ -19,6 +19,7 @@ pub mod instances;
 pub mod kernel;
 pub mod launch;
 pub(crate) mod login_sources;
+mod maintenance;
 pub(crate) mod mod_download;
 pub(crate) mod modrinth_pack;
 pub mod path_picker;

@@ -58,14 +58,16 @@
   "protocol": "mcugl.kernel/v1",
   "apiVersion": "1.0.0",
   "appVersion": "0.22.3",
-  "backend": "demo",
+  "backend": "native",
   "transports": ["tauri-ipc"],
   "methods": ["get_overview", "get_settings", "..."],
   "events": [],
   "capabilities": {
     "get_overview": true,
     "save_settings": true,
-    "launch_game": false
+    "launch_game": true,
+    "read_log": true,
+    "check_updates": false
   },
   "limits": { "planTtlSeconds": 600 },
   "frontend": {
@@ -79,8 +81,8 @@
 
 `capabilities` 实际包含全部 66 个方法（示例只列三个）。
 
-- `backend`：`demo` 表示当前是演示数据；真实内核接入后改为对应标识。
-- `capabilities`：**逐个方法**的布尔值，`false` 表示该方法当前返回 `UNSUPPORTED`。演示后端有 12 个方法为 `false`，涉及在线登录、存档备份与恢复、实例卸载/克隆/导出、内容更新。前端据此隐藏或禁用入口。`queue_content_version` 为 `true`，支持 `mode=local` 下载到指定目录和 `mode=instance` 安装到显式传入的 `instanceId` 实例。
+- `backend` 在桌面端为 `native`，浏览器演示模式为 `demo`。
+- `capabilities` 为 `false` 表示整个方法尚未支持。为 `true` 时仍需处理特定参数返回的 `UNSUPPORTED`，例如未接入的加载器。`queue_content_version` 为 `true`，支持 `mode=local` 下载到指定目录和 `mode=instance` 安装到显式传入的 `instanceId` 实例。
 - `frontend`：当前挂载的第三方前端；加载官方打包前端时为 `null`。
 - `events`：v1 恒为空数组（见 3.4）。
 - `appVersion` 与界面显示的产品版本一致，不是 Cargo 清单的脚手架版本。
@@ -205,7 +207,7 @@ P0/P1a 不改任何现有命令的语义，也不改官方前端的调用方式�
 ## 8. 维护约束
 
 1. 新增/删除 Tauri 命令时，必须同步 `src-tauri/src/commands/kernel.rs` 的 `METHODS`；漏改会让 `methods_match_registered_commands` 测试失败（它解析 `lib.rs` 的 `generate_handler!` 注册表）。
-2. 新增命令若在演示后端返回 `UNSUPPORTED`，必须加入 `DEMO_UNSUPPORTED`，否则 `capabilities` 会误报为可用。
+2. 新增命令若在桌面端始终返回 `UNSUPPORTED`，必须加入 `commands/kernel.rs` 的 `UNSUPPORTED` 列表，否则 `capabilities` 会误报为可用。
 3. 宿主自己的管理命令（如 `install_frontend`、`list_frontends`、`read_frontend_icon`、`use_frontend`、`reload_frontend`、`remove_frontend`）不属于内核方法表，必须加入 `kernel.rs` 测试里的 `NON_KERNEL_COMMANDS`，否则漂移测试会把它们算进 66 个方法。
 4. 破坏性改动：升 `KERNEL_API_VERSION` 主版本、更新本文档与 `frontend.json` 示例、保留旧版本至少一个发布周期。
 5. 本文档冻结后，方法语义的细节仍以 [BACKEND_CONTRACT.md](BACKEND_CONTRACT.md) 为准，两者冲突时先修文档再改代码。

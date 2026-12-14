@@ -19,8 +19,8 @@ use crate::{
         mod_sources::{ModVersion, download_client},
         paths::{same_filename, validate_filename},
     },
-    demo::{Data, StateResource},
     model::{ApiError, ResourceKeyInfo, SavedInfo, TaskInfo, TaskProgressInfo},
+    runtime::{Data, StateResource},
     schema_dto::generated::tasks::{
         ResourceKeyInfo as TaskResource, TaskInfoError, TaskResultInfo,
     },
@@ -69,6 +69,7 @@ pub fn queue_content_version(
     path: Option<String>,
     instance_id: Option<String>,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     if !token.starts_with("mod-versions-") {
         return Err(ApiError::unsupported("queue_content_version"));
     }

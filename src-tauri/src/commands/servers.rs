@@ -5,8 +5,8 @@ use tauri::{AppHandle, State};
 
 use super::generated_id;
 use crate::{
-    demo::StateResource,
     model::{ApiError, ResourceKeyInfo, SavedInfo, SavedServerInfo, ServerPingInfo},
+    runtime::StateResource,
     state::Backend,
 };
 
@@ -21,10 +21,11 @@ pub fn save_server(
     instance_id: Option<String>,
 ) -> Result<SavedInfo, ApiError> {
     let mut message = "服务器已添加。".to_string();
-    let state = {
+    {
         let mut data = backend.data.lock().unwrap();
+        let mut servers = data.state.servers.clone();
         if let Some(id) = id.filter(|value| !value.is_empty()) {
-            if let Some(server) = data.state.servers.iter_mut().find(|item| item.id == id) {
+            if let Some(server) = servers.iter_mut().find(|item| item.id == id) {
                 server.name = name.clone();
                 server.address = address.clone();
                 server.instance_id = instance_id.clone();
@@ -37,12 +38,7 @@ pub fn save_server(
                     field_errors: HashMap::new(),
                 });
             }
-        } else if data
-            .state
-            .servers
-            .iter()
-            .any(|item| item.address == address)
-        {
+        } else if servers.iter().any(|item| item.address == address) {
             return Err(ApiError {
                 code: "CONFLICT".into(),
                 message: "这个地址已经在收藏里了。".into(),
@@ -50,16 +46,17 @@ pub fn save_server(
                 field_errors: HashMap::new(),
             });
         } else {
-            data.state.servers.push(SavedServerInfo {
+            servers.push(SavedServerInfo {
                 id: generated_id("server"),
                 name,
                 address,
                 instance_id,
             });
         }
-        data.mutating_snapshot(&[StateResource::Servers])
-    };
-    drop(state);
+        backend.save_list("servers.json", &servers)?;
+        data.state.servers = servers;
+        data.touch(StateResource::Servers);
+    }
     Ok(SavedInfo::changed(
         message,
         vec![ResourceKeyInfo {
@@ -77,11 +74,12 @@ pub fn delete_server(
     backend: State<'_, Backend>,
     id: String,
 ) -> Result<SavedInfo, ApiError> {
-    let state = {
+    {
         let mut data = backend.data.lock().unwrap();
-        let before = data.state.servers.len();
-        data.state.servers.retain(|item| item.id != id);
-        if data.state.servers.len() == before {
+        let mut servers = data.state.servers.clone();
+        let before = servers.len();
+        servers.retain(|item| item.id != id);
+        if servers.len() == before {
             return Err(ApiError {
                 code: "NOT_FOUND".into(),
                 message: "服务器收藏不存在。".into(),
@@ -89,9 +87,10 @@ pub fn delete_server(
                 field_errors: HashMap::new(),
             });
         }
-        data.mutating_snapshot(&[StateResource::Servers])
-    };
-    drop(state);
+        backend.save_list("servers.json", &servers)?;
+        data.state.servers = servers;
+        data.touch(StateResource::Servers);
+    }
     Ok(SavedInfo::changed(
         "服务器已删除。",
         vec![ResourceKeyInfo {

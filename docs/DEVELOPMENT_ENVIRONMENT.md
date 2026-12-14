@@ -73,11 +73,11 @@ npm run dev:demo
 ```
 
 - 演示模式使用独立端口 `5174`，可以和 `npm run tauri dev`（`1420`）同时开着。
-- 标记写进 `index.html`（`window.__MCUGL_DEMO__`），因此 dev 与 build 行为一致；用普通 `npm run dev` 打开时没有这个标记，界面会显示「后端未连接」的错误页，而不是假数据。
+- Vite 通过 `import.meta.env.MODE` 在构建时选定传输层。正式包不包含模拟后端，普通 `npm run dev` 在浏览器中会显示「后端未连接」。
 - 假数据在 `src/demo/fixtures.ts`（实例、账号、服务器、模组、社区内容等），命令实现子集在 `src/demo/backend.ts`，未实现的命令返回 `UNSUPPORTED`。数据只存在内存里，刷新页面即重置。
 - 启动任务会随 `list_tasks` 轮询推进进度，方便观察任务状态机；启动游戏、取消启动、水波动画和 toast 都可以直接点。
 - 左上角固定显示「演示模式 · 假数据」标记，避免把演示界面误当真实环境。
-- 需要静态产物时用 `npm run build:demo`（同样输出到 `dist/`，`index.html` 带演示标记）；正式发布仍用 `npm run build`。
+- 需要静态产物时用 `npm run build:demo`，输出到 `dist-demo/`。正式构建 `npm run build` 输出到 Tauri 使用的 `dist/`。
 
 ## 数据目录与启动失败排查
 

@@ -8,12 +8,15 @@ use tauri::State;
 
 use crate::{
     core::instance_mods,
-    demo::{Data, StateResource},
     model::{ApiError, ModInfo, ResourceKeyInfo, ResourceSnapshot, SavedInfo},
+    runtime::{Data, StateResource},
     state::Backend,
 };
 
-fn registered_instance_path(data: &Data, instance_id: &str) -> Result<PathBuf, ApiError> {
+pub(super) fn registered_instance_path(
+    data: &Data,
+    instance_id: &str,
+) -> Result<PathBuf, ApiError> {
     if !data
         .state
         .instances
@@ -133,6 +136,7 @@ pub fn toggle_mod(
     mod_id: String,
     enabled: bool,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let root = game_dir(&data, &instance_id)?;
     let (id, changed) = instance_mods::toggle(&root, &mod_id, enabled)
@@ -157,6 +161,7 @@ pub fn delete_mod(
     instance_id: String,
     mod_id: String,
 ) -> Result<SavedInfo, ApiError> {
+    let _change = backend.begin_file_change()?;
     let mut data = backend.data.lock().unwrap();
     let root = game_dir(&data, &instance_id)?;
     instance_mods::delete(&root, &mod_id).map_err(|failure| file_error("modId", failure))?;
@@ -187,18 +192,11 @@ mod tests {
         let root = temp.path().join("game");
         let instance = root.join("versions").join("test");
         fs::create_dir_all(&instance).unwrap();
+        fs::write(instance.join("test.json"), br#"{"id":"test"}"#).unwrap();
         fs::create_dir(root.join("mods")).unwrap();
         let backend =
             Arc::new(Backend::open(temp.path().join("config"), || Ok(root.clone())).unwrap());
-        let instance_id = format!("local:{}", instance.display());
-        {
-            let mut data = backend.data.lock().unwrap();
-            let mut item = Data::demo().state.instances.remove(0);
-            item.id = instance_id.clone();
-            item.is_placeholder = false;
-            data.state.instances = vec![item];
-            data.state.selected_instance_id = None;
-        }
+        let instance_id = backend.data.lock().unwrap().state.instances[0].id.clone();
 
         let (started_tx, started_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();

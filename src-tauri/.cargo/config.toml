@@ -1,4 +1,3 @@
-[env]
-# Windows MSVC cl.exe 编译 aws-lc-sys 时可能触发 D8050（未能将命令行放入调试记录中）。
-# 优先使用 clang-cl；若本机未安装 clang-cl，cc-rs 会自动回退到 cl.exe。
-CC_PREFER_CLANG_CL_OVER_MSVC = "1"
+# 使用平台默认编译器。仅关闭 aws-lc-sys 的调试信息，避免 MSVC 报 D8050。
+[profile.dev.package.aws-lc-sys]
+debug = false
